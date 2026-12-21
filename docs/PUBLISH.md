@@ -24,7 +24,7 @@ Do this before the first upload. Private or public, write as if everyone will re
 
 ## 2. What you upload
 
-- Only what is **inside** the folder of one release, for example `docweb-1.11.0`. Never older versions, PDF files, settings, logs, screenshots or documents.
+- Only what is **inside** the folder of one release, for example `docweb-1.11.1`. Never older versions, PDF files, settings, logs, screenshots or documents.
 - Upload the files exactly as they are in the release. Never upload the `install.yaml` you filled in. It holds the address and the folders of your NAS.
 - A test looks in every file for e-mail addresses, office network addresses, folders of persons, keys and hidden data in pictures. It cannot know names. Search the folder for your own name, your company and its short form before every upload.
 
@@ -35,7 +35,7 @@ Something wrong was uploaded? Deleting the file is not enough, because the histo
 1. Press **+**, **New repository**. Name `docweb-test`, **Private**, without README and licence, because the folder has both. **Create repository**.
 2. **uploading an existing file**. Drag everything **inside** the release folder into the page, also the folder `.github`. **Commit changes**.
 3. Check that `.github/workflows/release.yml` and `MANIFEST.sha256` are in the list of files. Without them nothing is built.
-4. **Releases**, **Create a new release**. Under **Choose a tag** type `v1.11.0` and press **Create new tag**. Title `DocWeb 1.11.0`. **Publish release**. In a private repository only you see it.
+4. **Releases**, **Create a new release**. Under **Choose a tag** type `v1.11.1` and press **Create new tag**. Title `DocWeb 1.11.1`. **Publish release**. In a private repository only you see it.
 5. **Actions** shows the build. It takes some minutes: building the image, all tests inside it, publishing. If a step fails, nothing is published and the step says why.
 6. On your profile open **Packages**, **docweb-test**. It must say **Private**. Leave it so.
 7. The release now has the file `install.yaml` with your address of the image in it.

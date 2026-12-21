@@ -16,5 +16,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y python3 poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-ara pandoc python3-yaml python3-openpyxl python3-xlrd
+      - name: Compose files are valid
+        # Docker Compose refuses a file whose pids_limit and deploy limits disagree (1.11.0 did not install)
+        run: |
+          set -eu
+          docker compose version
+          sed -e 's/NAS-ADDRESS/192.168.1.50/g' -e 's#ghcr.io/OWNER/#ghcr.io/example/#' deploy/install.yaml > "$RUNNER_TEMP/install.yaml"
+          docker compose -f "$RUNNER_TEMP/install.yaml" config -q
+          docker compose -f deploy/compose.yaml config -q
       - name: Run all tests
         run: /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py'

@@ -91,6 +91,9 @@ class DeploymentTests(unittest.TestCase):
                 service = services[name]
                 with self.subTest(filename=filename, service=name, setting="pids_limit"):
                     self.assertEqual(service.get("pids_limit"), limit)
+                with self.subTest(filename=filename, service=name, setting="deploy pids"):
+                    # 1.11.1: newer Docker Compose stops when the two PID limits differ, and a missing one differs
+                    self.assertEqual(service["deploy"]["resources"]["limits"].get("pids"), limit)
                 with self.subTest(filename=filename, service=name, setting="init"):
                     self.assertIs(service.get("init"), True)
                 with self.subTest(filename=filename, service=name, setting="logging"):

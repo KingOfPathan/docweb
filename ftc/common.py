@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-VERSION = "1.11.0"
+VERSION = "1.11.1"
 MARKER = 'processor: "ftc '            # present in the front matter of every file ftc writes
 OUT_SUFFIX = " - Full Text.md"
 

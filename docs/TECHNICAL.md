@@ -1,6 +1,6 @@
 # DocWeb technical document
 
-For DocWeb 1.11.0. Readers: administrators, security reviewers and developers.
+For DocWeb 1.11.1. Readers: administrators, security reviewers and developers.
 
 To install, read [INSTALL.md](INSTALL.md). To learn the program step by step, read [WALKTHROUGH.md](WALKTHROUGH.md). For the daily commands, read [GUIDE.md](GUIDE.md).
 
@@ -379,7 +379,7 @@ source_sha256: "4643871413c4..."
 source_size_bytes: 1204
 source_modified: "2026-12-17T02:11:39+00:00"
 processed_at: "2026-12-17T02:12:03+00:00"
-processor: "ftc 1.11.0"
+processor: "ftc 1.11.1"
 extraction: "pdftotext; pdftotext 22.12.0, tesseract 5.3.0, pandoc 2.17.1"
 page_count: 2
 ocr_pages: []
@@ -634,8 +634,8 @@ All promises, pages and commands are the same on every platform.
 **Without Python on the machine**, build the image first and run the setup inside it. Replace `/mnt/user` by the folder that holds both your shares and the future DocWeb folder. It must be the same path on both sides:
 
 ```sh
-docker build -t docweb:1.11.0 .
-docker run --rm -it -v "$PWD":/package:ro -v /mnt/user:/mnt/user docweb:1.11.0 python3 /package/deploy/setup.py
+docker build -t docweb:1.11.1 .
+docker run --rm -it -v "$PWD":/package:ro -v /mnt/user:/mnt/user docweb:1.11.1 python3 /package/deploy/setup.py
 ```
 
 ### 12.4 Linux server with Docker
@@ -815,7 +815,7 @@ A snapshot of the file system is a safe copy of the databases. If you copy files
 `https://<address>:8095/healthz` gives JSON without a sign in:
 
 ```json
-{"status": "ok", "heartbeat_age_s": 12, "last_cycle_age_s": 340, "paused": false, "version": "1.11.0"}
+{"status": "ok", "heartbeat_age_s": 12, "last_cycle_age_s": 340, "paused": false, "version": "1.11.1"}
 ```
 
 | `status` | HTTP | Meaning |

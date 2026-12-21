@@ -269,7 +269,7 @@ chmod 0700 "$DATA"/control "$DATA"/certs && chmod 0750 "$DATA"/config "$DATA"/re
 openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes -keyout "$DATA/certs/docweb.key" -out "$DATA/certs/docweb.crt" \
   -subj "/CN=docweb.local" -addext "subjectAltName=IP:$ADDRESS"
 chmod 0600 "$DATA/certs/docweb.key"
-docker build -t docweb:1.11.0 .
+docker build -t docweb:1.11.1 .
 ```
 
 The browser warns about this certificate until you add `docweb.crt` to the trusted certificates of your computers.

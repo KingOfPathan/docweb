@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.11.1 (21 Dec 2026)
+
+Installing 1.11.0 stopped on newer Docker Compose, as in TrueNAS 25.10.9, with `can't set distinct values on 'pids_limit' and 'deploy.resources.limits.pids'`. The limit on the number of processes is now also written under `deploy`, with the same value: 1024 for the worker, 256 for the web page. All other limits and protections stay as they were. The automatic tests now check both Compose files with Docker Compose itself.
+
+The program does not change. For an app installed with an earlier `install.yaml`: open **docweb**, **Edit**, add the line `pids: 1024` below `memory: 3G` and `pids: 256` below `memory: 512M`, at the same indent, and save. If you changed `pids_limit`, use your own value in both places. With way B, add the same two lines to `config/compose.yaml` before running `update.py`, because it changes only the image lines and checks the file first, then apply it as in INSTALL.md, "Later changes". Settings and register format do not change.
+
 ## 1.11.0 (21 Dec 2026)
 
 TrueNAS can now tell you when a new version is out. The program itself and its output do not change.

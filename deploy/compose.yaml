@@ -54,7 +54,7 @@ services:
   worker:
     <<: *hardening
     pids_limit: 1024
-    image: docweb:1.11.0
+    image: docweb:1.11.1
     pull_policy: never
     container_name: docweb-worker
     restart: unless-stopped
@@ -84,11 +84,12 @@ services:
         limits:
           cpus: "2"
           memory: 3G
+          pids: 1024              # the same as pids_limit, newer Docker Compose requires both to agree
 
   web:
     <<: *hardening
     pids_limit: 256
-    image: docweb:1.11.0
+    image: docweb:1.11.1
     pull_policy: never
     container_name: docweb-web
     restart: unless-stopped
@@ -122,3 +123,4 @@ services:
         limits:
           cpus: "1"
           memory: 512M
+          pids: 256               # the same as pids_limit
