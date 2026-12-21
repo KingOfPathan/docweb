@@ -1,0 +1,82 @@
+# Builds the image, runs all tests inside it, and publishes it. Starts only when a version tag such as v1.10.5 is pushed.
+name: Release
+concurrency: release-${{ github.ref }}
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+  packages: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0, fixed so that nobody can change it later
+        with:
+          persist-credentials: false
+      - name: Names and package check
+        run: |
+          set -eu
+          VERSION="${GITHUB_REF_NAME#v}"
+          # the image is named after the repository, so a private repository for tests never shares an image with a public one
+          REPO="$(printf %s "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "REPO=$REPO" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/$REPO:$VERSION" >> "$GITHUB_ENV"
+          grep -qx "VERSION = \"$VERSION\"" ftc/common.py
+          grep -q "docweb:stable$" deploy/install.yaml
+          sha256sum -c MANIFEST.sha256 --quiet
+      - name: Never replace a published version
+        id: published
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker pull "$IMAGE" 2>"$RUNNER_TEMP/pull-error"
+          then
+            revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE")
+            if [ "$revision" != "$GITHUB_SHA" ]
+            then
+              echo "::error::$IMAGE already exists with revision '$revision'. Expected $GITHUB_SHA. Refusing to overwrite."
+              exit 1
+            fi
+            echo "Reusing $IMAGE for $GITHUB_SHA"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          elif grep -qi 'manifest unknown' "$RUNNER_TEMP/pull-error" ||
+               grep -Fq "$IMAGE: not found" "$RUNNER_TEMP/pull-error"
+          then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            cat "$RUNNER_TEMP/pull-error" >&2
+            exit 1
+          fi
+      - name: Build
+        if: steps.published.outputs.exists == 'false'
+        run: docker build -t "$IMAGE" --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
+      - name: Tests inside the image
+        run: docker run --rm --init --network none -v "$PWD:/package:ro" -w /package "$IMAGE" python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Push image
+        if: steps.published.outputs.exists == 'false'
+        run: docker push "$IMAGE"
+      - name: Publish release
+        run: |
+          set -eu
+          sed "s#ghcr.io/OWNER/docweb:#ghcr.io/$REPO:#" deploy/install.yaml > install.yaml
+          docker run --rm "$IMAGE" cat /opt/ftc/PACKAGES.txt > packages.txt
+          # the release exists already if the tag was made on the Releases page
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "DocWeb $VERSION" --notes "Changes: see CHANGELOG.md. To install, download install.yaml and follow docs/INSTALL.md."
+          gh release upload "$GITHUB_REF_NAME" install.yaml packages.txt --clobber
+      - name: Move stable to the newest version
+        # TrueNAS compares the image behind "stable" with the one it runs and then shows "Update available".
+        # An older version built again later never moves it back.
+        run: |
+          set -eu
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/tags" --paginate --jq '.[].name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -n 1)
+          if [ "$VERSION" = "$newest" ]
+          then
+            docker tag "$IMAGE" "ghcr.io/$REPO:stable"
+            docker push "ghcr.io/$REPO:stable"
+          else
+            echo "stable stays on $newest, $VERSION is older"
+          fi

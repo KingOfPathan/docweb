@@ -1,0 +1,189 @@
+# How DocWeb works
+
+## 1. Containers, cycle and formats
+
+Two containers run from the same image.
+
+| Container | Network | Mounts | Job |
+|---|---|---|---|
+| `docweb-worker` | **none** | Approved folders read-write (or read-only for library-only collections), TextLibrary read-write, `<DocWeb folder>` read-write | Scans, converts, writes both copies, keeps register and search indexes. |
+| `docweb-web` | Your network, port 8095 | Same folders, TextLibrary, register and config **read-only**. Only `control/` writable. | Status, search, admin commands queued for the worker. |
+
+Both use a read-only container file system, `no-new-privileges`, and drop every Linux capability except the few they need (section 6).
+
+### Processing cycle
+
+1. Every 15 minutes the worker checks each source folder. A folder that is missing, empty while the register lists documents, not on a mounted folder, or resolving outside the shares is skipped with an error, and nothing is changed for it. A folder with unreadable subfolders is scanned, but its deletions are not processed. If register entries do not match the configured folders, the whole collection stops until `migrate-register` is run.
+2. A new or changed file must stay unchanged for 2 minutes before it is read. DocWeb refuses links, pipes and devices even if a file changes after the scan. It checks size and time again before conversion. A file that falls below the size limit can return to the queue.
+3. The SHA-256 of the file is compared with the register. A known hash under a new path or name is a move: both copies move and their location header is updated, without converting again.
+4. Conversion runs 2 jobs in parallel. Files needing more than `ocr_daytime_max_pages` OCR pages wait for the OCR window (21:00 to 07:00). With 0, no OCR runs by day. Each page in a picture counts, including pictures inside Office files. Extra OCR for broken text or an Arabic column uses the same allowance. Unknown page counts wait for the night window.
+5. If the source changes while it is being read, nothing is written and it is retried after the settle time.
+6. DocWeb publishes each finished copy at a free name. The old name can disappear briefly during the check. A file that DocWeb did not make is never overwritten. A copy that a person edited moves to `_Retired` as `(edited copy) <name>` before a new one is written.
+7. Failures are retried after 10 and 20 minutes, then shown on the Problems page.
+8. A document counts as deleted only if its folder was scanned completely and its file is absent under both its register path and its recorded source path. If either check fails, DocWeb logs the error and skips retirement for that folder during this scan. When a source is deleted, its library copy and its generated beside copy move to `TextLibrary/_Retired/<date>/` (section 3). If many sources vanish at once, nothing is retired until an admin allows it.
+9. A daily report is written at 07:00 to `TextLibrary/_Reports/` and `<DocWeb folder>/logs/`.
+
+After a restart, administrators can review **Problems** for unfinished files older than one day. **Move unfinished files to _Retired** keeps them with the prefix `(unfinished) `. Files changed since the check stay in place. For certificate warnings on **System**, see [INSTALL A4](INSTALL.md).
+
+### Extraction
+
+| Type | Method |
+|---|---|
+| PDF with text | Poppler, page by page. Columns of running text one after the other, tables in layout blocks. Broken ligatures repaired. |
+| Scanned PDF or page under 40 characters | Tesseract `eng+ara` at 300 dpi, confidence recorded. Pages scanned sideways, upside down or crooked are put right. A scan with a short digital line is read too. |
+| Bilingual English and Arabic pages | English and Arabic columns split into `#### English` and `#### Arabic`. Garbled Arabic text layers re-read by OCR line by line, numbers kept from the text layer. |
+| docx, odt, rtf, html | pandoc |
+| xlsx / xls | openpyxl / xlrd, one table per sheet |
+| pptx | slide text and speaker notes, `### Slide N` |
+| Pictures in docx, odt, pptx, xlsx | Tesseract, written as `[image: text]` |
+| eml | headers and body, attachments listed |
+| png, jpg, jpeg, jfif, tif, tiff, bmp, gif, webp, jp2 | Tesseract, as for a scanned PDF |
+| doc, xlsb, msg, ppt, pages, numbers, key | Not converted, listed as unsupported |
+
+Office files that expand beyond `max_unzipped_mb` are refused as too large.
+
+### The copy format
+
+A YAML header (source file, folder, SMB path, collection, source SHA-256, size, dates, processor, method, pages, OCR pages, languages, status, warnings, "the original is authoritative"), then `### Page N of M` sections. After a move, the location fields are updated and a `relocated_at` line is added. The text, source hash and `processed_at` stay as they were.
+
+Existing hand-made `- Full Text.md` copies are adopted, never moved and never rewritten. Only `reprocess --include-manual` replaces one, and the hand-made copy then moves to `_Retired`.
+
+## 2. Choosing folders (collections)
+
+A collection is one logical group, shown as one top folder in the Text Library, with one or more source folders at any level of the shares.
+
+```yaml
+collections:
+  - name: Contracts                   # one folder
+    path: Documents/Contracts
+  - name: Building Notices               # several folders
+    paths:
+      - Office/.../Notices 2001
+      - Office/.../Notices 2002
+```
+
+- **One folder:** documents keep their subfolders: `TextLibrary/<collection>/<subfolders>/`.
+- **Several folders:** each folder has a label (its last folder name, or `label:` when two would repeat). Documents appear under `TextLibrary/<collection>/<label>/<subfolders>/`, and the label is part of each document's identity, so identical file names in different folders never collide.
+- **Same name twice:** entries with the same name are merged into one collection with several folders. The web page says so when you add a folder under an existing name.
+- **Changing the folder list** of a collection that already has documents (one folder to several, or removing a folder) stops that collection, with an alert, until `migrate-register` is run. Adding another folder to a collection that already has several needs nothing.
+
+Adding a folder later:
+
+1. **Mount it** in the app Compose file, for both containers, as `/shares/<Share>/<same folders>`, the web container with `:ro`. For a library-only collection (`beside: false`) the worker mount can also be `:ro`. Use that for your most confidential folders, because then the system itself stops any writing. Update the app (INSTALL.md, later changes). The Folders page writes both lines when you paste the path of a folder that is not mounted.
+2. **Add it** on the web page (Folders, Add a folder). Open the folder, or paste its path from Windows Explorer, check the number of documents, choose a new or existing collection and press Add this folder. Conversion starts by itself. To look first, press Pause before adding, run `audit`, then Resume. Editing `ftc.yaml` still works.
+
+Name rules: up to 100 characters, no `/ \ < > : " | ? *`, not starting with `_` or `.`, not a reserved name. Paths are relative to the shares, without `..`. Refused entries are shown on the System page and in the log. A folder inside another configured folder is processed once, by the first.
+
+### The place of the second copy
+
+DocWeb writes up to two copies of each text: one beside the original, and one in the Text Library. The second can go to another folder, chosen for each collection.
+
+1. The folder must exist and be in the Compose file like a document folder: a line without `:ro` for the worker and a line with `:ro` for the web page. If it is missing, the page shows both lines.
+2. On the web page open **Folders**, then **Change the place** at the collection. Open the folder or paste its path, and press **Keep the copies here**. For a new collection, the form of **Add a folder** has a field for it.
+3. After the next check DocWeb moves its copies to `<folder>/<collection>/<subfolders>/`. Nothing is converted again. **Back to the Text Library** undoes it.
+
+- **Who can read it:** everyone who can open that folder on the NAS can read the full text of every document in the collection. Check the rights of the folder first. DocWeb does not change them.
+- Only copies that the register lists are moved, each one to the same subfolder. Between two datasets a copy is written, compared and only then removed from the old place. Other files stay where they are.
+- If another file already has the name of a copy in the new place, nothing at all is moved, and the copies stay in use where they are. Move that file away, and DocWeb tries again at the next scan.
+- The folder may not lie inside a watched folder or contain one at the place of the copies.
+- If the folder disappears or cannot be written, the collection waits, with an alert. Nothing is written somewhere else.
+- `_Retired` copies of this collection go to `<folder>/_Retired/` from then on. Older ones stay where they were. Reports and `README-for-AI.md` stay in the Text Library.
+- In `ftc.yaml` the setting is `library_at: Share/Folder`, relative to the shares.
+
+### Connected documents
+
+| Shown as | Rule |
+|---|---|
+| Mentions, Mentioned by | The text holds the reference number in the other document's file name (7310/2026, No. (12) of 2019, رقم (12) لسنة 2019, also with Arabic digits), or its full file name of three words or more. If both sides say what they are (notice, circular, law, decision), it must be the same kind. |
+| Identical files | Same SHA-256. |
+| Other editions | Same file name apart from numbers, dates and words such as final or v2. |
+| Similar content | At least four of the 20 most telling words are shared. The words are shown. |
+
+Give files names with their reference number, for example `Notice 7310-2026 Lift inspection.pdf`. A file named `Scan001.pdf` cannot be recognised when another document mentions it. A small number without a word such as Notice or No. before it is taken for a month (12/2021). A connection is a hint, the original stays authoritative. Readers see connections only inside their own collections.
+
+Before replacing a marked copy with no recorded hash, DocWeb saves it in `_Retired`. For catalogs, daily reports and `README-for-AI.md`, the exact first line identifies the generated file. DocWeb saves files with a different first line in `_Retired`. Keep personal notes in a separate file because edits below an unchanged heading can be replaced.
+
+Spreadsheet copies include up to 100,000 rows and 100 columns per sheet and 20 MB of text per workbook. Check the original when a warning says the copy was truncated.
+
+If search reports an unavailable index, the named collection could not be searched. Other matches may still appear. Try again and tell the administrator if the warning persists.
+
+## 3. Deleted sources and retired copies
+
+| Copy | What happens when its source is deleted |
+|---|---|
+| Library copy | Moves to `_Retired/<date>/<collection>/<folders>/<name>`. |
+| Generated beside copy, unchanged | Moves to the same retired folder as `(beside copy) <name>` (setting `orphan_beside: retire`, the default). `keep` leaves it in place. |
+| Beside copy edited by someone | Stays in place. The event says so. |
+| Hand-made beside copy | Stays in place. |
+
+**Moved documents and hand-made copies:** if a converted document is moved into a folder that already holds a hand-made copy with the same name, the hand-made copy is kept and the generated copy gets the file extension in its name (`Notice.pdf - Full Text.md`). If a person moves a document together with its hand-made copy, DocWeb follows both.
+
+Retired copies are removed from search and catalogs. Nothing is deleted. If the same file comes back, it is converted again and becomes active. Retired files are kept until someone decides to remove them.
+
+**Mass-retirement guard:** if more than 10 sources and more than 20% of a collection disappear in one scan (`retire_guard_min`, `retire_guard_ratio`), or more than 25 in any case (`retire_guard_max`), nothing is retired. Smaller losses are retired at once, and can be taken back from `_Retired`. The Home page shows the hold. After checking the folder, press "allow retirement once" or run `allow-retire "Collection"`. The release counts for the next scan of that collection only, used or not. If the files come back, the hold clears by itself at the next complete scan.
+
+## 4. Daily operation
+
+Home shows administrators the next scan and the oldest waiting time. Each batch takes up to 40 documents, half from the oldest waiting work and half from the newest. A due scan runs between batches. Pause lets running documents finish and stops new starts until Resume.
+
+Search suggestions stay within the selected collection and your access rights. When the page says "showing up to", use **All matches in this document** to read more results in page order. If you see "text from an earlier version", check the original. On restart the worker restores interrupted search updates from matching copies. Run `validate` to check for different page counts.
+
+Use **Previous page** and **Next page** to read text. Long sections are split into smaller parts. **Plain text** sends the full copy in pieces. If 16 requests are already running, the page says "busy, try again".
+
+```sh
+docker exec docweb-worker python3 -m ftc <command>
+```
+
+| Command | What it does |
+|---|---|
+| `audit` | Dry run, writes nothing. |
+| `status` | Counts by status, heartbeat, paused or not. |
+| `run` / `missing` | One pass now / only create missing copies. |
+| `validate [--deep]` | Checks every copy against register and source and lists findings. Changes no copy. Exit code 3 when there are findings. `--deep` re-hashes every source. |
+| `repair-metadata [--confirm]` | Rewrites stale location headers of DocWeb copies from the register, without extraction. Dry run without `--confirm`. Skips hand-made and edited copies. |
+| `allow-retire "Collection"` | Releases a held mass retirement once. |
+| `migrate-register [--confirm]` | Matches every register entry to the configured folders through its recorded source path. Re-keys, restores wrongly retired entries, re-queues mismatched hashes, detaches entries outside every folder. Dry run without `--confirm`. Backs up the register first. |
+| `search "fire safety"` | Full-text search. AND, OR, NOT, "phrases", brackets and `maint*` for the beginning of a word. A number is found in Western and Arabic digits, and 3500 also as 3,500. |
+| `pause` / `resume` | Stop or restart conversion. |
+| `reprocess "Collection/path/file.pdf"` | Regenerate named files. `--include-manual` replaces a hand-made copy, which moves to `_Retired`. |
+| `rebuild --confirm` | Regenerate every copy DocWeb made. |
+| `health` | Exit 0 when the heartbeat is recent (Docker health check). |
+| `check-db` | SQLite integrity check of all databases. |
+
+### Monitoring
+
+- `https://<NAS address>:8095/healthz` needs no login and returns only status, heartbeat age, last cycle age, paused and version. Uptime Kuma: HTTP keyword monitor, keyword `"status": "ok"`, ignore TLS errors or trust the DocWeb certificate. `paused` returns 200, `stale` and `attention` (held retirement, refused collection or a folder without a complete scan for more than three scan intervals) return 503.
+- Docker health checks mark either container unhealthy in `docker ps`.
+
+### Where to look
+
+| What | Where |
+|---|---|
+| Worker log | `<DocWeb folder>/logs/ftc-YYYY-MM.log` |
+| Daily report | `TextLibrary/_Reports/YYYY-MM-DD DocWeb report.md` |
+| Catalog per collection | `TextLibrary/<collection>/_CATALOG.md`, or in the place chosen for the collection |
+| Guide for AI tools | `TextLibrary/README-for-AI.md` |
+| Register and search | `<DocWeb folder>/register/` |
+| Users, commands, audit trail | `<DocWeb folder>/control/control.db` |
+
+## 5. HTTPS
+
+DocWeb reads a certificate and key from `certs/docweb.crt` and `certs/docweb.key` in its folder. When installed via YAML, DocWeb creates them itself and never starts without them. Otherwise `INSTALL.md` step 3 creates them. When the settings name a certificate that is missing, the page does not start and its log says which file is missing. It never falls back to plain HTTP. TLS 1.2 or newer, session cookie marked Secure, HSTS.
+
+## 6. Security summary
+
+- The worker has no network. The web page listens on the one address you gave.
+- **Both containers run as root** with a read-only file system, `no-new-privileges` and almost all capabilities dropped. The worker keeps DAC_OVERRIDE, DAC_READ_SEARCH and FOWNER so it can work in folders with any permissions without changing them. This means it can read and write everything inside the folders you mount. Mount only what it needs.
+- The web container has every mount read-only except its own `control` folder. It keeps DAC_READ_SEARCH only.
+- Every write and move is checked against its root after resolving symbolic links. Files DocWeb did not make are never overwritten.
+- Web: scrypt password hashes, hashed session tokens, HttpOnly SameSite=Strict cookies, CSRF tokens, limits on wrong passwords per user and per address, a collection check on every request, admin pages for admins only, an audit trail of logins, views, searches and commands.
+- **The Text Library and the copies beside the originals hold the full text of your documents.** Give the Text Library share only to people who may read everything in it. DocWeb does not read the permissions of your shares: what a viewer sees on the web page is decided by the collections you give that user.
+
+## 7. Known limitations
+
+- No two-factor sign in, no single sign on, and passwords are changed on the command line only. Not made for the internet.
+- Languages: English and Arabic. Others need their Tesseract package in the Dockerfile and `ocr: languages:` in `ftc.yaml`.
+- Unsupported formats as listed above. Pictures on digital PDF pages are not read.
+- OCR takes a few seconds per page. Every page is read in two ways and the better one is kept. Handwriting, blurred pages and complex tables read poorly. Always check amounts, dates and numbers against the original.
+- The database can be rebuilt from the documents and copies. Users and the audit trail cannot, so take snapshots of the DocWeb folder.
+- Debian package versions in the image are not pinned. Every update builds the image with the latest security fixes. The image of the version before stays, so you can go back.

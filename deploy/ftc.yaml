@@ -1,0 +1,55 @@
+# DocWeb settings. Copy to /mnt/tank/apps/docweb/config/ftc.yaml (the file keeps its name ftc.yaml).
+# Collections can also be added and removed from the web page (Folders). Every change keeps a dated backup of this file.
+shares_root: /shares
+library_root: /library
+state_dir: /state
+company: "Your Company"        # shown on the sign in page and in the menu. "" shows nothing
+smb_host: 192.168.1.50
+shares_host_root: /mnt/tank  # where the shares are on the NAS itself, used for the Compose lines on the Folders page
+timezone: Europe/London
+
+workers: 2                    # files converted in parallel
+scan_minutes: 15              # how often folders are checked for new or changed files
+settle_seconds: 120           # a file must be unchanged this long before it is read
+ocr_window: "21:00-07:00"     # large OCR jobs wait for this window
+ocr_daytime_max_pages: 5      # during the day, files needing more OCR pages than this are deferred (0 = no OCR by day)
+report_time: "07:00"          # daily report time
+per_file_timeout: 600         # seconds per tool call
+per_document_timeout: 7200    # seconds for all tool calls together for one document
+max_attempts: 3               # retries before a file is marked failed
+max_file_mb: 300
+
+ocr:
+  languages: eng+ara
+  dpi: 300
+  min_chars: 40               # pages with fewer characters are OCR'd
+  low_confidence: 70          # OCR pages below this confidence are flagged
+
+# 1.0.1 safety settings
+require_mounts: true          # a collection must sit on a mounted folder; a missing mount is never read as "all deleted"
+orphan_beside: retire         # retire | keep: a generated beside copy whose source was deleted moves to TextLibrary/_Retired
+retire_guard_min: 10          # if more than 10 sources vanish in one scan
+retire_guard_ratio: 0.2       # and more than 20% of the collection, nothing is retired until an admin allows it
+retire_guard_max: 25          # more than this many are held in any case
+max_unzipped_mb: 500          # Office files that expand beyond this are refused as too large
+health_max_age_minutes: 15    # heartbeat age that makes the health check fail
+
+collections: []
+# Examples:
+# collections:
+#   - name: Contracts           # one folder: register paths are relative to it (as in 1.0.0)
+#     path: Documents/Contracts
+#   - name: Building Notices                 # one logical collection with several folders (1.0.1)
+#     paths:                              # each folder appears in the Text Library under its own subfolder,
+#       - Office/.../Notices 2001    # named after its last folder name (the label)
+#       - Office/.../Notices 2002
+#       - path: Archive/Old Notices/2001      # a folder whose last name repeats another needs its own label
+#         label: Notices 2001 archive
+#     beside: true                        # write "<name> - Full Text.md" next to each original
+#     library: true                       # write the same copy into the Text Library
+#     library_at: Office/Texts            # optional: keep that second copy in this folder of the shares instead
+#     exclude: ["*.tmp", "Drafts/*"]
+#
+# Entries with the same name are merged into one collection (they are never treated as separate
+# collections with the same identity). Turning a one-folder collection into several, or removing a
+# folder from a collection, stops that collection until 'migrate-register' is run (dry run first).

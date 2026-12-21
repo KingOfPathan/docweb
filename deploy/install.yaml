@@ -1,0 +1,127 @@
+# DocWeb for TrueNAS 24.10 or newer. Paste this into Apps > Discover Apps > (three dots) > Install via YAML.
+#
+# Replace these in a text editor first (Find and replace, every place):
+#
+#   NAS-ADDRESS         the IP address of your NAS, for example 192.168.1.50
+#   /mnt/POOL           the folder that holds your shares, for example /mnt/tank
+#   MY-FOLDER           the folder there that DocWeb should read, for example Documents. It is in two lines, under "worker" and under "web".
+#                       For more folders copy both lines
+#
+# and change "Your Company" and "Europe/London". DocWeb makes its folders, settings and certificate by itself at the
+# first start. The log of docweb-web then shows the code for the first administrator.
+#
+# Updates: "stable" always means the newest version. TrueNAS then shows "Update available" for the app, and
+# its Update button loads it. To stay on one version, write its number instead, for example docweb:1.11.0.
+# All steps: docs/INSTALL.md
+
+x-image: &image ghcr.io/OWNER/docweb:stable
+
+x-settings: &settings             # used at the first start. Later change them in /mnt/POOL/apps/docweb/config/ftc.yaml
+  FTC_ADDRESS: "NAS-ADDRESS"
+  FTC_COMPANY: "Your Company"     # "" shows no name
+  FTC_SHARES: "/mnt/POOL"
+  TZ: "Europe/London"
+
+x-portals:                        # the button on the app page in TrueNAS
+  - name: Open DocWeb
+    scheme: https
+    host: NAS-ADDRESS
+    port: 8095
+    path: /
+x-notes: |                        # shown on the app page in TrueNAS. The long line is the logo itself.
+  ![DocWeb](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4OCIgaGVpZ2h0PSI4OCIgdmlld0JveD0iLTIuNTAwIC0yLjUwMCAyOSAyOSI+PHJlY3QgeD0iLTIuNTAwIiB5PSItMi41MDAiIHdpZHRoPSIyOSIgaGVpZ2h0PSIyOSIgcng9IjYiIGZpbGw9IiMxYTJmNzQiLz48ZyBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMS4xMDAiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+PHBhdGggc3Ryb2tlLXdpZHRoPSIuNyIgZD0iTTEyIDEyTDEyIDEuNE0xMiAxMkwxOS41IDQuNU0xMiAxMkwyMi42IDEyTTEyIDEyTDE5LjUgMTkuNU0xMiAxMkwxMiAyMi42TTEyIDEyTDQuNSAxOS41TTEyIDEyTDEuNCAxMk0xMiAxMkw0LjUgNC41TTEyIDNRMTMuOTcgNy4yNCAxOC4zNiA1LjY0TTE4LjM2IDUuNjRRMTYuNzYgMTAuMDMgMjEgMTJNMjEgMTJRMTYuNzYgMTMuOTcgMTguMzYgMTguMzZNMTguMzYgMTguMzZRMTMuOTcgMTYuNzYgMTIgMjFNMTIgMjFRMTAuMDMgMTYuNzYgNS42NCAxOC4zNk01LjY0IDE4LjM2UTcuMjQgMTMuOTcgMyAxMk0zIDEyUTcuMjQgMTAuMDMgNS42NCA1LjY0TTUuNjQgNS42NFExMC4wMyA3LjI0IDEyIDNNMTIgNlExMy4zMiA4LjgyIDE2LjI0IDcuNzZNMTYuMjQgNy43NlExNS4xOCAxMC42OCAxOCAxMk0xOCAxMlExNS4xOCAxMy4zMiAxNi4yNCAxNi4yNE0xNi4yNCAxNi4yNFExMy4zMiAxNS4xOCAxMiAxOE0xMiAxOFExMC42OCAxNS4xOCA3Ljc2IDE2LjI0TTcuNzYgMTYuMjRROC44MiAxMy4zMiA2IDEyTTYgMTJROC44MiAxMC42OCA3Ljc2IDcuNzZNNy43NiA3Ljc2UTEwLjY4IDguODIgMTIgNk0xMiA4LjlRMTIuNjggMTAuMzYgMTQuMTkgOS44MU0xNC4xOSA5LjgxUTEzLjY0IDExLjMyIDE1LjEgMTJNMTUuMSAxMlExMy42NCAxMi42OCAxNC4xOSAxNC4xOU0xNC4xOSAxNC4xOVExMi42OCAxMy42NCAxMiAxNS4xTTEyIDE1LjFRMTEuMzIgMTMuNjQgOS44MSAxNC4xOU05LjgxIDE0LjE5UTEwLjM2IDEyLjY4IDguOSAxMk04LjkgMTJRMTAuMzYgMTEuMzIgOS44MSA5LjgxTTkuODEgOS44MVExMS4zMiAxMC4zNiAxMiA4LjkiLz48ZyBmaWxsPSIjZmNkMzRkIiBzdHJva2U9Im5vbmUiPjxjaXJjbGUgY3g9IjE4LjM2IiBjeT0iNS42NCIgcj0iMS41Ii8+PGNpcmNsZSBjeD0iMTYuMjQiIGN5PSIxNi4yNCIgcj0iMS41Ii8+PGNpcmNsZSBjeD0iNiIgY3k9IjEyIiByPSIxLjUiLz48L2c+PC9nPjwvc3ZnPg==)
+
+  ## DocWeb
+
+  Text copies and search.
+
+  **[Open DocWeb](https://NAS-ADDRESS:8095/)** (office network only)
+
+  Settings and data: `/mnt/POOL/apps/docweb`. Text copies: `/mnt/POOL/TextLibrary`.
+
+  **To uninstall:** press Stop, then Delete, on this page. Your documents, the text copies and the settings stay.
+
+x-hardening: &hardening
+  init: true          # a small init process reaps helper processes that a stopped tool left behind
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  worker:
+    <<: *hardening
+    pids_limit: 1024
+    image: *image
+    container_name: docweb-worker
+    restart: unless-stopped
+    network_mode: none            # the part that reads documents has no network at all
+    command: ["python3", "-m", "ftc", "worker"]
+    cap_add:
+      - DAC_OVERRIDE              # write beside copies into folders whose ACLs do not name root
+      - DAC_READ_SEARCH           # read sources through existing ACLs
+      - FOWNER                    # rename and replace its own copies in folders owned by other users
+    tmpfs:
+      - /tmp:size=1g,mode=1777    # OCR page images and tool temporary files
+    environment: *settings
+    healthcheck:
+      test: ["CMD", "python3", "-m", "ftc", "health"]
+      interval: 5m
+      timeout: 60s
+      retries: 3
+      start_period: 5m
+    volumes:
+      # Folders DocWeb may read and write copies into, one line each.
+      # For a folder it must never write into, add :ro at the end, "/mnt/POOL/MY-FOLDER:/shares/MY-FOLDER:ro", and switch
+      # off "Write a text copy next to each original" for its collection. Then the text copies are only in the Text Library
+      - "/mnt/POOL/MY-FOLDER:/shares/MY-FOLDER"
+      - /mnt/POOL/TextLibrary:/library
+      - /mnt/POOL/apps/docweb:/state
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 3G
+
+  web:
+    <<: *hardening
+    pids_limit: 256
+    image: *image
+    container_name: docweb-web
+    restart: unless-stopped
+    command: ["python3", "-m", "ftc.web"]
+    cap_add:
+      - DAC_READ_SEARCH           # read sources and copies through existing ACLs (read only)
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    ports:
+      - "NAS-ADDRESS:8095:8095" # office network only: never forward this port on the router
+    environment:
+      <<: *settings
+      FTC_PORT: "8095"
+      FTC_TLS_CERT: /certs/docweb.crt
+      FTC_TLS_KEY: /certs/docweb.key
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8095), 5).close()"]
+      interval: 2m
+      timeout: 10s
+      retries: 3
+    volumes:
+      # The same folders, read only
+      - "/mnt/POOL/MY-FOLDER:/shares/MY-FOLDER:ro"
+      - /mnt/POOL/TextLibrary:/library:ro
+      - /mnt/POOL/apps/docweb/register:/state/register:ro
+      - /mnt/POOL/apps/docweb/config:/state/config:ro
+      - /mnt/POOL/apps/docweb/control:/state/control
+      - /mnt/POOL/apps/docweb/certs:/certs:ro    # dedicated certificate and key (docs/INSTALL.md)
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512M

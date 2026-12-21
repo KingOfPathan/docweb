@@ -1,0 +1,21 @@
+# settings, data and keys of an installation never belong in the repository
+/config/
+/register/
+/control/
+/logs/
+/certs/
+*.db
+*.db-*
+*.key
+*.crt
+*.pem
+.env
+*- Full Text.md
+TextLibrary/
+*.log
+__pycache__/
+*.pyc
+.claude/settings.local.json
+*.tar.gz
+*.sha256
+!MANIFEST.sha256

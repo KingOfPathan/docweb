@@ -1,0 +1,45 @@
+ar 01 clean, 300 dpi                          exact  91% search  91% inorder  91% numbers 100% of  9 ocr confidence 93    1.4s
+ar 02 clean, 200 dpi                          exact  92% search  92% inorder  92% numbers 100% of  9 ocr confidence 93    1.5s
+ar 03 clean, 150 dpi                          exact  92% search  92% inorder  92% numbers 100% of  9 ocr confidence 92    1.4s
+ar 04 clean, 100 dpi                          exact  88% search  89% inorder  89% numbers 100% of  9 ocr confidence 93    1.4s
+ar 05 clean, 75 dpi                           exact  76% search  77% inorder  77% numbers  78% of  9 ocr confidence 83    1.8s
+ar 06 crooked by 1 degrees                    exact  89% search  89% inorder  89% numbers  89% of  9 ocr confidence 92    1.4s
+ar 07 crooked by 3 degrees                    exact  88% search  88% inorder  88% numbers 100% of  9 ocr confidence 91    2.4s
+ar 08 crooked by 7 degrees                    exact  90% search  90% inorder  90% numbers  89% of  9 ocr confidence 92    2.7s
+ar 10 sideways                                exact  89% search  89% inorder  89% numbers 100% of  9 ocr confidence 93    2.5s
+ar 11 upside down                             exact  89% search  89% inorder  89% numbers 100% of  9 ocr confidence 93    2.5s
+ar 12 office scan, light noise, jpeg          exact  91% search  91% inorder  91% numbers 100% of  9 ocr confidence 91    1.6s
+ar 13 speckled copy                           exact  32% search  35% inorder  26% numbers  44% of  9 ocr confidence 56    1.8s
+ar 14 faint print                             exact  86% search  87% inorder  87% numbers 100% of  9 ocr confidence 88    1.3s
+ar 15 fax, black and white 200x100 dpi        exact  86% search  89% inorder  89% numbers 100% of  9 ocr confidence 90    1.7s
+ar 16 out of focus                            exact  26% search  29% inorder  22% numbers  44% of  9 ocr confidence 54    3.7s
+ar 17 phone photo, shadow and angle           exact  98% search  99% inorder  99% numbers 100% of  9 ocr confidence 91    1.7s
+ar 18 small print 6 pt, 300 dpi               exact 100% search 100% inorder 100% numbers 100% of  9 ocr confidence 93    1.3s
+ar 19 small print 6 pt, 150 dpi               exact  96% search  96% inorder  96% numbers 100% of  9 ocr confidence 92    1.5s
+ar 20 white on dark                           exact  90% search  90% inorder  90% numbers 100% of  9 ocr confidence 93    1.8s
+ar 21 stamp and lines over text               exact  64% search  64% inorder  56% numbers  67% of  9 ocr confidence 89    1.4s
+en 01 clean, 300 dpi                          exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    1.6s
+en 02 clean, 200 dpi                          exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    1.6s
+en 03 clean, 150 dpi                          exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    1.7s
+en 04 clean, 100 dpi                          exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    1.7s
+en 05 clean, 75 dpi                           exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 95    1.6s
+en 06 crooked by 1 degrees                    exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    2.5s
+en 07 crooked by 3 degrees                    exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    2.5s
+en 08 crooked by 7 degrees                    exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    2.7s
+en 10 sideways                                exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    2.8s
+en 11 upside down                             exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    2.8s
+en 12 office scan, light noise, jpeg          exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    1.6s
+en 13 speckled copy                           exact  80% search  80% inorder  74% numbers  67% of 15 ocr confidence 75    2.4s
+en 14 faint print                             exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    1.8s
+en 15 fax, black and white 200x100 dpi        exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    1.6s
+en 16 out of focus                            exact  30% search  30% inorder  28% numbers  13% of 15 ocr confidence 53    6.8s
+en 17 phone photo, shadow and angle           exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    1.6s
+en 18 small print 6 pt, 300 dpi               exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 97    1.5s
+en 19 small print 6 pt, 150 dpi               exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 97    1.5s
+en 20 white on dark                           exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    2.1s
+en 21 stamp and lines over text               exact  83% search  84% inorder  62% numbers  80% of 15 ocr confidence 93    1.8s
+en 30 two columns                             exact 100% search 100% inorder 100% numbers 100% of 15 ocr confidence 96    1.5s
+en 31 handwriting style font                  exact  90% search  90% inorder  90% numbers  50% of 14 ocr confidence 88    2.8s
+en 33 table with lines                        exact  99% search  99% inorder  99% numbers  99% of 72 ocr confidence 96    1.4s
+en 34 table without lines                     exact  96% search  96% inorder  96% numbers  94% of 72 ocr confidence 96    1.2s
+fr 32 French with the English model           exact  85% search  85% inorder  85% numbers 100% of  1 ocr confidence 90    1.5s

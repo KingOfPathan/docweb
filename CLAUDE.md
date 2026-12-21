@@ -1,0 +1,32 @@
+# DocWeb (package name ftc)
+
+Offline converter for a TrueNAS NAS: writes `<name> - Full Text.md` beside each document and in `TextLibrary/<collection>/...`. Operator docs: `docs/` (INSTALL, WALKTHROUGH, GUIDE, TECHNICAL). Pictures in `docs/images` show made-up data only.
+
+## Invariants (never break)
+
+- Never modify originals. Never overwrite a copy ftc did not make (`is_ftc_file` marker `processor: "ftc `). Never delete: retire into `_Retired/<date>/`. Before writing over a text copy call `keep_version`, before moving one onto a name call `make_room`, so that an edited version is kept.
+- Worker has no network. Python standard library plus PyYAML, openpyxl, xlrd from Debian. No pip in the image.
+- A file is deleted only if its folder was fully scanned and the file is absent at both `rel_path` and recorded `share_rel`. Identity guard stops a collection whose entries do not match the configured folders. Do not weaken these.
+- The place of the library copies is per collection. Always go through `Worker.lib_of(coll)` or `library_places()`, never `library_root` directly. `library_at` in the settings is a wish, the state `library_at:<collection>` is where the copies are.
+- Register schema changes need a migration and rollback note. Keep the package name `ftc`, the copy marker, ASCII slugs, output suffix and `share_rel` semantics stable.
+- Updates change only the version in the `image:` lines. `install.yaml` uses `docweb:stable`, which the release build moves to the newest version as its last step, never backwards. A release that needs other Compose changes must say so in the changelog. Every release needs its own version number and a fresh `MANIFEST.sha256`, because `deploy/update.py` refuses a package with changed or unlisted files:
+  `find . -type f ! -name MANIFEST.sha256 ! -path '*__pycache__*' ! -path './.git/*' | sort | sed 's#^\./##' | xargs -d '\n' sha256sum > MANIFEST.sha256`
+- Uninstalling must never touch documents, copies or settings: `compose.yaml` mounts only NAS folders, no Docker volumes. Never install anything on the host, only into the image.
+- `deploy/install.yaml` and `deploy/compose.yaml` describe the same app. A test compares them. Publishing: `docs/PUBLISH.md`, only with an explicit yes of the owner.
+- Never give the web or worker container access to Docker or TrueNAS, also not for updates.
+- Writing style in docs and messages: no semicolons (except list item ends), no em dashes.
+
+## Commands
+
+```sh
+python3 -m unittest -v tests/test_regression.py                     # 225 tests, including 2 optional comparisons
+python3 -m ftc --help                                                # CLI (commands listed at the top of ftc/__main__.py)
+```
+
+Tests need poppler-utils, tesseract-ocr (eng, ara), pandoc, Python 3.11. When a test runs `python -m ftc` for another package, set `cwd` to that package folder.
+
+## Layout
+
+`ftc/common.py` settings and collection identity, `ftc/worker.py` scan, queue, moves, retirement, validate, migrate-register, `ftc/extract.py` engines, `ftc/pdffonts.py` Arabic letters from embedded fonts when a PDF's letter table is wrong, `ftc/output.py` copy format and safe writes, `ftc/register.py` SQLite, `ftc/web.py` web page, `ftc/relations.py` how documents relate (fixed rules, worked out on request, nothing stored), `ftc/static/` its style, script and artwork (no inline styles or scripts, the page policy blocks them), `ftc/health.py`, `deploy/` Compose and settings templates with example values, `setup.py` that fills them, `update.py` (update, undo, history, runs on the NAS) and `send.cmd` (sends it from Windows). `research/` holds studied projects, OCR measurements, open ideas and the bench. Read it before changing OCR, and add to its log. It is not part of the image.
+
+Never add real company names, addresses, users, documents or file names to the repository or to tests. Also no hints: no country, trade, regulator or folder layout of a real installation. Examples are about an office building (contracts, lifts, cleaning). `T26NothingPersonal` finds only patterns such as addresses and keys, so read every new example yourself. Publishing starts in a private repository, and a private repository is never switched to public.
