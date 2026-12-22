@@ -18,7 +18,19 @@ A guided tour with pictures, from the first sign in to daily use. The company, t
 
 ### A1. Install
 
-Follow [INSTALL.md](INSTALL.md). For a Synology, QNAP, Unraid, Linux, Windows or Mac machine, read section 12 of [TECHNICAL.md](TECHNICAL.md) first. At the end you have an address such as `https://192.168.1.50:8095/` and one administrator.
+**Before you install**
+
+DocWeb gets access to `/mnt`, so technically to every pool and folder on this NAS, whatever the share permissions say. It needs this so that you can choose folders by clicking and never edit this file. It reads documents only in folders you choose, and writes only text copies and its own files. The part that writes has no network. The data of other apps under `/mnt/.ix-apps` is hidden from it, but app data in ordinary folders is not. If that is too much, use `install-limited.yaml`.
+
+1. Open [install.yaml](https://github.com/kingofpathan/docweb/releases/latest/download/install.yaml). If it downloads, open it in a text editor. Copy everything with **Ctrl+A**, then **Ctrl+C**. Leave it unchanged.
+2. In TrueNAS open **Apps**, **Discover Apps**, the three dots, then **Install via YAML**. Name it `docweb`, paste with **Ctrl+V** and press **Save**.
+3. When it says **Running**, press **Open DocWeb**. Check that the address is your NAS before accepting the browser warning. DocWeb made its own certificate.
+4. In TrueNAS open **Apps**, **docweb**, **Workloads**, **docweb-web**, **View Logs**. Type the latest setup code into DocWeb.
+5. On one page choose the folder holding your shares, the settings folder and the Text Library. Check the NAS address and time zone, enter an optional company name and create an administrator with a password of at least 10 characters. Submit and sign in.
+
+### Limited access
+
+Only if you want to restrict access, open the [limited install form](https://kingofpathan.github.io/docweb/) or open `install-form.html` from the release offline. It fills in `install-limited.yaml` in your browser. Choose one folder of shares or **Only the folders I list here**. DocWeb can also reach its settings and Text Library. See [INSTALL.md](INSTALL.md). For a Synology, QNAP, Unraid, Linux, Windows or Mac machine, read section 12 of [TECHNICAL.md](TECHNICAL.md) first. At the end you have an address such as `https://192.168.1.50:8095/` and one administrator.
 
 ### A2. Plan your collections
 
@@ -45,11 +57,9 @@ Make a folder with about 20 **copies** of typical documents: a digital PDF, a sc
 
 Your company name stands under DocWeb. The browser may warn about the certificate the first time. DocWeb made it itself, so the browser does not know it yet.
 
-At the very first start there is no user. The page then asks for the code from the log of docweb-web and makes the first administrator. See INSTALL.md, A3.
+After setup use your administrator name and password.
 
-After five wrong passwords, your name is blocked for five minutes.
-
-### B2. The empty start page
+### B2. The first start
 
 ![The start page before the first folder](images/02-first-start.png)
 
@@ -65,9 +75,11 @@ Press **Add the first folder**.
 4. Choose where the copies go. The second copy goes to the Text Library, or to a folder whose path you paste.
 5. Press **Add this folder**.
 
-Only administrators choose folders under **Folders**, **Add a folder**. Only those folders are converted. With **Everything in that folder**, DocWeb can open everything there whatever the share permissions say. A new folder needs no change in TrueNAS. Restart the app once for a new dataset.
+Only administrators choose folders under **Folders**, **Add a folder**. Only those folders are converted. With normal setup or **Everything in that folder**, DocWeb can reach more than the selected collections. A new folder needs no change in TrueNAS. Restart the app once for a new dataset.
 
 With **Only the folders I list here**, paste the path of a folder outside the list. DocWeb shows two lines. In TrueNAS open **Apps**, **docweb**, **Edit**. Add one line for each container. See A3 in [INSTALL.md](INSTALL.md). Save and come back.
+
+Stop DocWeb before locking or exporting any pool it uses. TrueNAS may leave it running. If you see **Waiting for the settings folder**, unlock or import the pool and check the path. DocWeb waits without creating replacement settings. If the Text Library or its hidden `.docweb-library` marker is missing, writes wait. Bring back the original library with its marker before restarting.
 
 Check **Admin** if a folder disappears. If a dataset is locked or not mounted, DocWeb holds the missing files. Nothing from it is retired. Unlock or mount it and restart the app.
 
@@ -111,6 +123,8 @@ This is what Ben sees. Letters and Finance do not exist for him, not in search, 
 ## Part C. Finding and reading
 
 ### C1. The start page
+
+### B2. The first start
 
 ![The start page in use](images/05-home.png)
 
@@ -231,7 +245,7 @@ If more than 10 documents **and** more than a fifth of a collection vanish at on
 
 ### D5. Install a new version, and go back
 
-**Installed via YAML?** Apps, docweb, **Edit**, change the number in the line `x-image`, **Save**. To go back, put the old number back.
+**Installed via YAML?** Back up settings and the setup volume if present. Use **Apps**, **docweb**, **Update**. Follow [INSTALL A4](INSTALL.md) for rollback. Older images may need the previous YAML and a matching backup.
 
 **Built by yourself?** On a Windows PC, open the folder of the new version, type `cmd` in the address bar and press Enter. Then, with your own address and folder:
 
@@ -245,7 +259,7 @@ Something is worse than before? Type the same with `undo` at the end. Users, fol
 
 ### D6. Uninstall
 
-In TrueNAS open **Apps**, click **docweb**, press **Stop**, then **Delete**. Your documents, all text copies and the settings stay where they are. INSTALL.md, "Uninstall", explains every box in the window.
+Back up the settings and check the saved user database first. Delete removes the normal installation’s `setup` volume. On reinstall enter the new log code and choose **Use these settings**. In TrueNAS open **Apps**, click **docweb**, press **Stop**, then **Delete**. Your documents, all text copies and the settings stay where they are. INSTALL.md, "Uninstall", explains every box in the window.
 
 ---
 

@@ -47,9 +47,16 @@ GRACE = 300                  # seconds after the document limit for the quick st
 _LIMIT = threading.local()   # the deadline of the document this thread converts
 
 
-def start_deadline(seconds):
-    """All tool calls of one document together get this many seconds (per_document_timeout). None clears it."""
+def start_deadline(seconds, on_page=None):
+    """All tool calls of one document together get this many seconds (per_document_timeout). None clears it.
+    on_page(page, pages) is told where a PDF is, page None while its text layer is read."""
+    _LIMIT.on_page = on_page
     _LIMIT.end = time.monotonic() + seconds if seconds else None
+
+
+def tell_page(page, pages):
+    if on_page := getattr(_LIMIT, "on_page", None):
+        on_page(page, pages)
 
 
 def time_left():
@@ -755,6 +762,7 @@ def _extract_pdf(path, cfg, ocr_allowed=True):
 
     raw_pages = {}
     for n in range(1, n_pages + 1):
+        tell_page(None, n_pages)
         raw_pages[n] = pdftotext_page(path, n, timeout)
     vocab = vocabulary_from(raw_pages.values())
     why = pages_for_ocr(path, raw_pages, sizes, min_chars, timeout)
@@ -764,6 +772,7 @@ def _extract_pdf(path, cfg, ocr_allowed=True):
     ligature_total = 0
     stopped = None       # page where OCR stopped because the document ran out of time
     for n in range(1, n_pages + 1):
+        tell_page(n, n_pages)
         raw = raw_pages[n]
         w, h = sizes[n]
         flags = []

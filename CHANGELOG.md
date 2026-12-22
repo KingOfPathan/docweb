@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.14.0 (22 Dec 2026)
+
+**You can see what DocWeb is doing.** Asked for after the first big installations, where a second collection seemed to do nothing.
+
+- **Live page,** for administrators, view only: **System**, **Live activity**, or **Watch it live** on Home. It shows the documents being converted, each with its running time and for PDFs "page 4 of 12", the collections being read, the last real progress, and a running log. It has no input and no commands.
+- **Home shows progress per collection,** for everybody who may open it: "3,120 of 10,000 ready", "about 5 h left", "reading files, 4,300 so far", and how many long scans wait for the night. Time left appears after the reading and at least 20 converted documents over 10 minutes.
+- **A new collection no longer stops the work.** Before, all its files were read first, nothing was converted meanwhile, and a restart began that reading again. Now documents join the queue while the rest is being read, conversion goes on beside it, and a restart goes on where it was.
+- **Collections take turns,** so two big ones both get on.
+- **Requests and changed settings** wait only for the documents being converted at that moment, not for up to 40 of them or a whole reading.
+- A notice such as "No progress for 12 minutes" appears when nothing gets on for more than 10 minutes, apart from "Not responding". A long first reading is no longer reported as overdue, and checking all copies no longer looks like a stop.
+- The log of **docweb-worker** has one line per collection every 10 minutes of work, with counts only.
+- The empty box for the second copy now says that empty means the Text Library.
+- The protections against mass deletion and locked datasets also hold when a reading was interrupted.
+- `update.py` reads test version numbers and a list of files that was made on Windows. With the list of 1.12.0 it stopped with an error.
+- **Easier to see and to hear:** the frame around the chosen button or field and the borders of fields have enough contrast now, and screen readers are told which text is Arabic. On very narrow screens and at 400% zoom the words of the menu are whole.
+- The image takes the newest Debian security fixes also for the programs of its base system.
+- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) names the software in the image, its licences and where its source code is.
+- Includes 1.13.0, which was published only as a test version. Existing installations need no change. The register format is unchanged. An installation that was updated from 1.12.0 can go back to it by its version number. One that was made new with this `install.yaml` cannot, because 1.12.0 has no setup page. See part A4 of [docs/INSTALL.md](docs/INSTALL.md).
+
+## 1.13.0 (22 Dec 2026)
+
+**Installing needs no editing any more.** Paste `install.yaml` into TrueNAS as it is, press **Open DocWeb**, type the code from the log and fill in one page: folders by clicking, company, time zone, administrator. DocWeb saves the answers itself and the sign in page opens.
+
+- **Know what this allows:** the new `install.yaml` gives DocWeb access to `/mnt`, so technically to every pool and folder on the NAS, whatever the share permissions say. It reads documents only in folders you choose, and writes only text copies and its own files. The part that writes has no network. The data TrueNAS keeps for other apps in `/mnt/.ix-apps` is hidden from it, app data in ordinary folders is not. This replaces the advice in 1.12.0.
+- **To limit access,** use `install-limited.yaml`, the `install.yaml` of before. The [install form](https://kingofpathan.github.io/docweb/) now fills in that file.
+- **Reinstalling brings everything back.** The setup page finds the settings folder of an earlier installation, also of 1.12.0 and before, and offers its users and collections.
+- A new dataset or an unlocked pool appears by itself. The web page is away for a few seconds then, because it starts again to open the pool read only.
+- When the pool with the settings is locked, DocWeb says so and waits. When the Text Library is away, nothing is written until it is back.
+- `install.yaml` has one small Docker volume. It holds only the place of the settings folder and the live user list, and the settings folder has a copy.
+- Installations made with an earlier YAML or with `compose.yaml` go on unchanged. Nothing has to be edited for this update. The register format is unchanged.
+
 ## 1.12.0 (22 Dec 2026)
 
 - The [install form](https://kingofpathan.github.io/docweb/) makes the text to paste into TrueNAS. The same page works offline as `install-form.html`. Answers stay in the browser. You can still edit `install.yaml` by hand.

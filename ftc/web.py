@@ -26,7 +26,7 @@ from pathlib import Path
 from .common import UnsafeFile, open_regular, regular_bytes
 from .common import (ASCII_DIGITS, HARAKAT_RE, OUT_SUFFIX, SKIP_DIRS, SKIP_FILE_PREFIXES, SUPPORTED, UNSUPPORTED, VERSION,
                      clean_path,
-                     collection_for_yaml, config_errors, config_path, contained, is_text, iso, load_config,
+                     collection_for_yaml, config_errors, config_path, contained, is_text, iso, load_config, read_place, setup_dir,
                      library_clash, library_places, normalise_for_search, on_mount, own_ids, inside_own, is_own, smb_path,
                      source_for_rel, validate_collections, stop_cleanly)
 from .health import overdue, worker_health
@@ -152,6 +152,74 @@ def total(counts, keys):
     return sum(counts.get(k, 0) for k in keys)
 
 
+def time_left_text(reg, collection, progress):
+    """From what was converted in the last hour. None while it cannot be told: during the reading, a pause, or too early."""
+    if collection in (progress or {}).get("reading", {}) or (progress or {}).get("phase") == "paused":
+        return None
+    waiting = total(reg.counts(collection), ("queued", "queued_force"))
+    if not waiting:
+        return None
+    count, span = reg.con.execute(
+        "SELECT COUNT(*), MAX(unixepoch(ts)) - MIN(unixepoch(ts)) FROM "
+        "(SELECT ts, action, collection FROM events ORDER BY id DESC LIMIT 20000) "
+        "WHERE collection=? AND action='converted' AND unixepoch(ts) BETWEEN unixepoch('now')-3600 AND unixepoch('now')",
+        (collection,)).fetchone()
+    if count < 20 or span < 600:
+        return None
+    minutes = waiting * span / (count - 1) / 60
+    if minutes < 60:
+        estimate = f"{max(1, round(minutes))} min"
+    elif minutes < 1440:
+        estimate = f"{round(minutes / 60)} h"
+    else:
+        estimate = plural(round(minutes / 1440), "day")
+    return f"about {estimate} left"
+
+
+def tile_text(reg, name, counts, progress):
+    ready, waiting = total(counts, READY), total(counts, WAITING)
+    if not progress or not waiting:
+        text = plural(ready, "document")
+        if waiting:
+            text += f", {waiting:,} waiting"
+    else:
+        full = ready + waiting + total(counts, PROBLEMS)
+        text = f"{ready:,} of {full:,} ready"
+        if estimate := time_left_text(reg, name, progress):
+            text += ", " + estimate
+        if night := counts.get("deferred"):
+            text += "<br>" + plural(night, "long scan") + (" waits" if night == 1 else " wait") + " for the night"
+    if name in progress.get("reading", {}):
+        text += f"<br>reading files, {int(progress['reading'][name]['files']):,} so far"
+    return text
+
+
+def age_seconds(ts):
+    return max(0, int(time.time() - datetime.datetime.fromisoformat(ts).timestamp()))
+
+
+def duration(seconds):
+    """'14 s', '2 min 14 s', '1 h 2 min'. app.js has the same rule, so that the time goes on between two answers."""
+    minutes, s = divmod(int(seconds), 60)
+    h, m = divmod(minutes, 60)
+    return " ".join(f"{n} {unit}" for n, unit in ((h, "h"), (m, "min"), (0 if h else s, "s")) if n) or "0 s"
+
+
+def elapsed(ts):
+    seconds = age_seconds(ts)
+    return f"<span data-seconds='{seconds}'>{duration(seconds)}</span>"
+
+
+def stuck(progress, kind):
+    if kind != "bad" and progress.get("phase", "idle") not in ("idle", "paused") and progress.get("moved"):
+        seconds = age_seconds(progress["moved"])
+        if seconds > 600:
+            limit = int(APP.cfg["per_document_timeout"])
+            return (f"<p class='note warn'>No progress for {seconds // 60} minutes. "
+                    f"One document may take about {duration(limit)}, then DocWeb goes on with the next.</p>")
+    return ""
+
+
 def pill(status):
     kind = ("bad" if status in PROBLEMS else "warn" if status in ("success_with_warnings", "retry") else
             "wait" if status in WAITING else "ok" if status in READY else "off")
@@ -194,6 +262,12 @@ def file_icon(r):
 
 def q_(value):
     return urllib.parse.quote(str(value), safe="")
+
+
+def way(text):
+    """Direction and language of a piece of a document, so that a screen reader changes its voice for Arabic."""
+    letters = [c for c in text if c.isalpha()]
+    return "dir='auto'" + (" lang='ar'" if sum("\u0600" <= c <= "\u06ff" or "\ufb50" <= c <= "\ufeff" for c in letters) * 2 > len(letters) else "")
 
 
 def table(heads, rows, empty):
@@ -379,8 +453,9 @@ class App:
 
 
 APP = None
+GATE = None            # answers everything until DocWeb is set up and its worker runs (ftc/setup.py)
 SETUP_CODE = None      # set while there is no user. Shown only in the log
-ADMIN_ONLY = {"/admin", "/reports", "/report", "/folders", "/folders/add", "/folders/place"}     # these cover every collection
+ADMIN_ONLY = {"/live", "/admin", "/reports", "/report", "/folders", "/folders/add", "/folders/place"}     # these cover every collection
 
 
 def copy_slice(path, want=None, part=0):
@@ -494,7 +569,7 @@ class Handler(BaseHTTPRequestHandler):
     def back(self, f, default):
         """Redirect target from the form, limited to a path on this site."""
         b = f.get("back", "")
-        return b if b.startswith("/") and not b.startswith("//") and "\\" not in b else default
+        return b if b.isprintable() and b.startswith("/") and not b.startswith("//") and "\\" not in b else default
 
     def redirect(self, to, headers=None):
         self.send_response(303)
@@ -532,14 +607,14 @@ class Handler(BaseHTTPRequestHandler):
         own = [x.strip() for x in s["collections"].split(",")]
         return [n for n in names if n in own]
 
-    def page(self, s, title, body, status=200, lead="", actions="", live=False, query="", notice="", above="", hero="", mark_=""):
+    def page(self, s, title, body, status=200, lead="", actions="", live=False, query="", notice="", above="", hero="", mark_="", headers=None):
         v = f"?v={VERSION}"
         head = (f"<!doctype html><html lang='en'><head><meta charset='utf-8'><title>{E(title)} - {APP_NAME}</title>"
                 "<meta name='viewport' content='width=device-width, initial-scale=1'>"
                 f"<link rel='icon' href='/static/favicon.ico{v}' sizes='16x16 24x24 32x32 48x48 64x64'><link rel='stylesheet' href='/static/app.css{v}'>"
                 f"<script src='/static/app.js{v}' defer></script></head>")
         if s is None:
-            return self.send(f"{head}<body class='gate'><main>{body}</main></body></html>", status)
+            return self.send(f"{head}<body class='gate'><main>{body}</main></body></html>", status, headers=headers)
         names = self.allowed(s)
         bad = APP.register().con.execute(
             f"SELECT COUNT(*) FROM files WHERE collection IN ({','.join('?' * len(names))})"
@@ -549,7 +624,7 @@ class Handler(BaseHTTPRequestHandler):
         if s["role"] == "admin":
             links += [("/folders", "add", "Folders"), ("/admin", "gear", "System")]
         here = "/" + urllib.parse.urlparse(self.path).path.strip("/").split("/")[0]
-        here = {"/doc": "/documents", "/report": "/admin", "/reports": "/admin"}.get(here, here)
+        here = {"/doc": "/documents", "/report": "/admin", "/reports": "/admin", "/live": "/admin"}.get(here, here)
         nav = "".join(f"<a href='{u}'{' aria-current=page' if u == here else ''}>{icon(i)}<span>{t}</span></a>" for u, i, t in links)
         find = "" if hero or here == "/search" else (
             "<header class='head'><form class='find' action='/search' role='search'>" + icon("search") +
@@ -590,7 +665,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
-        APP.reload()
+        gate = GATE
+        if gate and not url.path.startswith("/static/") and url.path != "/favicon.ico":
+            try:
+                return gate.get(self, url, q)
+            except (ConnectionError, TimeoutError):
+                self.close_connection = True
+                return
+        if not gate:
+            APP.reload()
         if url.path == "/healthz":
             h = worker_health(APP.cfg)
             return self.send(json.dumps(h), 200 if h["status"] in ("ok", "paused") else 503, "application/json")
@@ -607,7 +690,7 @@ class Handler(BaseHTTPRequestHandler):
         s = self.session()
         if not s:
             return self.redirect("/login")
-        routes = {"/": self.dashboard, "/documents": self.documents, "/doc": self.doc, "/text": self.text,
+        routes = {"/": self.dashboard, "/live": self.live_page, "/documents": self.documents, "/doc": self.doc, "/text": self.text,
                   "/original": self.original, "/search": self.search, "/problems": self.problems,
                   "/reports": self.reports, "/connections": self.connections, "/report": self.report, "/admin": self.admin,
                   "/folders": self.folders, "/folders/add": self.folder_add, "/folders/place": self.folder_place, "/suggest": self.suggest}
@@ -640,6 +723,8 @@ class Handler(BaseHTTPRequestHandler):
     def post(self):
         url = urllib.parse.urlparse(self.path)
         f = self.form()
+        if gate := GATE:
+            return gate.post(self, url, f)
         APP.reload()
         if url.path == "/login":
             return self.login(f)
@@ -764,24 +849,34 @@ class Handler(BaseHTTPRequestHandler):
 
     # -------------------------------------------------------------- pages
 
-    def worker_state(self, s, reg):
+    def worker_state(self, s, reg, progress=None, counts=None):
         """(kind, headline, sentence) about the converter."""
         hb = reg.get_state("heartbeat") or {}
         age = None
         if hb.get("ts"):
             age = (datetime.datetime.now().astimezone() - datetime.datetime.fromisoformat(hb["ts"])).total_seconds()
-        waiting = plural(int(hb.get("queue") or 0), "document")
+        queue = int(hb.get("queue") or 0)
+        if counts is not None:          # fresher than the sign of life, and only what this user may see
+            queue = sum(total(c, WAITING) for c in counts.values())
+        waiting = plural(queue, "document")
         if age is None or age >= 180:
             seen = f"Last sign of life: {when(hb['ts'])}. " if hb.get("ts") else ""
             return "bad", "Not responding", seen + "Check that the docweb-worker container is running on the NAS."
         if any(overdue(APP.cfg, reg)):
             return "warn", "Needs attention", "A folder is overdue for a complete scan."
-        if hb.get("paused"):
+        if progress is None:
+            progress = reg.get_state("progress") or {}
+        phase = progress.get("phase", "idle")
+        if hb.get("paused") or phase == "paused":
             return "warn", "Paused", f"{waiting} waiting. Nothing is converted until it is resumed."
         cur = self.current_name(s, hb)
         if cur != "-":
             return "ok", "Converting", f"{cur}. {waiting} waiting."
-        if hb.get("queue"):
+        if progress.get("running"):
+            return "ok", "Converting", self.current_name(s, {"current": progress["running"][0]})
+        if progress.get("reading") or phase != "idle":
+            return "ok", "Running", "Reading files." if progress.get("reading") or phase == "reading" else phase[0].upper() + phase[1:] + "."
+        if queue:
             return "ok", "Running", f"{waiting} waiting. Long scans are read overnight."
         return "ok", "Up to date", "Every document found so far has been handled."
 
@@ -824,14 +919,17 @@ class Handler(BaseHTTPRequestHandler):
         reg, names, admin = APP.register(), self.allowed(s), s["role"] == "admin"
         counts = {n: reg.counts(n) for n in names}
         ready = sum(total(c, READY) for c in counts.values())
-        kind, head, text = self.worker_state(s, reg)
-        more = " <a href='/admin'>Open System</a>" if admin else ""
-        state = f"<p class='status {kind}'><b>{head}.</b> {E(text)}{more}</p>"
+        progress = reg.get_state("progress") or {}
+        kind, head, text = self.worker_state(s, reg, progress, counts)
+        more = " <a href='/live'>Watch it live</a> · <a href='/admin'>Open System</a>" if admin else ""
+        state = f"<p class='status {kind}'><b>{E(head)}.</b> <bdi>{E(text)}</bdi>{more}</p>"
         hero = ("<section class='hero'><h1>What are you looking for?</h1><form action='/search' role='search'>" + icon("search") +
                 f"<input name='q' type='search' {SUGGEST} placeholder='A word, a &quot;phrase&quot; or a notice number'>"
                 f"<button class='primary'>Search</button></form>{self.recent(s)}"
                 f"<p>{plural(ready, 'document')} ready to search, in English and Arabic</p></section>")
         body = [self.alerts(s, reg)]
+        if admin:
+            body.append(stuck(progress, kind))
         if admin:
             nxt = reg.get_state("next_scan")
             due = when(datetime.datetime.fromtimestamp(nxt).isoformat()) if nxt else "due now"
@@ -841,11 +939,12 @@ class Handler(BaseHTTPRequestHandler):
             for path, info in overdue(APP.cfg, reg):
                 body.append(f"<p class='note warn'>Needs attention. {E(path)}. Last complete scan "
                             f"{E(when(info.get('complete')) or 'never')}. {E(info.get('error') or '')}</p>")
-        if kind != "ok":
+        busy = kind != "ok" or progress.get("phase", "idle") != "idle"
+        if busy:
             body.append(state)
         tiles = "".join(
-            f"<li><a class='tile {self.colour(n)}' href='/documents?collection={q_(n)}'>{icon('folder')}<b>{E(n)}</b>"
-            f"<span>{plural(total(c, READY), 'document')}{f', {total(c, WAITING):,} waiting' if total(c, WAITING) else ''}</span></a></li>"
+            f"<li><a class='tile {self.colour(n)}' href='/documents?collection={q_(n)}'>{icon('folder')}<b dir='auto'>{E(n)}</b>"
+            f"<span>{tile_text(reg, n, c, progress)}</span></a></li>"
             for n, c in counts.items())
         none = ("No folders yet. <a href='/folders/add'>Add the first folder</a> and its documents become searchable." if admin
                 else "No collection is shared with you yet. Ask your administrator.")
@@ -863,7 +962,7 @@ class Handler(BaseHTTPRequestHandler):
                     + self.doc_list(opened, "Documents you open are listed here, so you can return to them.")
                     + "</section><section><h2>New in the library</h2>" + self.doc_list(new, "Nothing has been converted yet.")
                     + "</section></div>")
-        if kind == "ok":
+        if not busy:
             body.append(state)
         self.page(s, "Home", "".join(body), live=True, hero=hero, notice=NOTICES.get(q.get("m"), ""))
 
@@ -897,8 +996,8 @@ class Handler(BaseHTTPRequestHandler):
         """File type, name and place of a document. The whole row is the link."""
         folder, _, name = r["rel_path"].rpartition("/")
         at = f"&amp;page={page}" if page else ""
-        return (f"<a class='docline' href='/doc?id={r['id']}{at}'>{file_icon(r)}<span><b>{E(name)}</b>"
-                f"<small>{E(r['collection'])}{' / ' + E(folder) if folder else ''}</small>{extra}</span></a>")
+        return (f"<a class='docline' href='/doc?id={r['id']}{at}'>{file_icon(r)}<span><b dir='auto'>{E(name)}</b>"
+                f"<small dir='auto'>{E(r['collection'])}{' / ' + E(folder) if folder else ''}</small>{extra}</span></a>")
 
     def crumbs(self, collection="", folder=""):
         out = ["<a href='/documents'>All collections</a>"]
@@ -963,7 +1062,7 @@ class Handler(BaseHTTPRequestHandler):
         if tiles:
             body.append(f"<ul class='tiles'>{tiles}</ul>")
         if rows:
-            body.append(table(("Document", "Pages", "Changed", ""), [
+            body.append(table(("Document", "Pages", "Changed", "Status"), [
                 f"<tr><td>{self.row_link(r)}</td><td class='num' data-l='Pages'>{r['pages'] or ''}</td>"
                 f"<td class='num' data-l='Changed'>{iso(r['mtime'])[:10] if r['mtime'] else ''}</td><td>{'' if r['status'] in ('success', 'skipped_existing') else pill(r['status'])}</td></tr>"
                 for r in rows[(page_no - 1) * 100:page_no * 100]], ""))
@@ -1025,10 +1124,10 @@ class Handler(BaseHTTPRequestHandler):
             for para in re.split(r"\n\s*\n", re.sub(r"<!--.*?-->", "", t, flags=re.S).strip()):
                 if para.startswith("#"):
                     first, _, rest = para.partition("\n")
-                    paras.append(f"<h4 dir='auto'>{E(first.lstrip('#').strip())}</h4>")
+                    paras.append(f"<h4 {way(first)}>{E(first.lstrip('#').strip())}</h4>")
                     para = rest
                 if para.strip():
-                    paras.append(f"<p dir='auto'>{linked(para)}</p>")
+                    paras.append(f"<p {way(para)}>{linked(para)}</p>")
             if n is not None:
                 out.append(f"<section id='p{n}'{' class=here' if n == want else ''}><h3>{unit} {n}</h3>{''.join(paras)}</section>")
             elif paras:
@@ -1319,7 +1418,7 @@ class Handler(BaseHTTPRequestHandler):
                 for h in (found if document else found[:4]):
                     at, label = (f"&amp;page={h['page']}", f"p. {h['page']}") if h["page"] else ("", "Text")
                     snip = mark(make_snippet(h["original"], query), query)
-                    body.append(f"<a class='passage' href='/doc?id={fid}{at}'><b>{label}</b><span dir='auto'>{snip}</span></a>")
+                    body.append(f"<a class='passage' href='/doc?id={fid}{at}'><b>{label}</b><span {way(h['original'])}>{snip}</span></a>")
                 url = f"/search?q={q_(query)}&amp;collection={q_(r['collection'])}&amp;document={fid}"
                 if document:
                     if offset:
@@ -1441,8 +1540,11 @@ class Handler(BaseHTTPRequestHandler):
         reg, shares = APP.register(), Path(APP.cfg["shares_root"])
         last = APP.control().execute("SELECT * FROM commands WHERE command='set_collections' ORDER BY id DESC LIMIT 1").fetchone()
         body = []
+        busy = (reg.get_state("progress") or {}).get("phase", "idle") != "idle"
         if last and last["status"] == "pending":
-            body.append("<p class='note warn'>A change is waiting for the converter. It normally takes less than a minute.</p>")
+            timing = ("It is applied as soon as the documents that are being converted now are done." if busy
+                      else "It normally takes less than a minute.")
+            body.append(f"<p class='note warn'>A change is waiting for the converter. {timing}</p>")
         elif last and last["status"] == "error":
             body.append(f"<p class='note bad'>The last change was not applied. {E(last['result'] or '')}</p>")
         for c in self.configured():
@@ -1478,7 +1580,8 @@ class Handler(BaseHTTPRequestHandler):
                 f"<button class='danger'>Remove {name}</button></form></details></article>")
         self.page(s, "Folders", "".join(body) or "<p class='empty'>No folders yet. Add one and its documents become searchable text.</p>",
                   lead="<p>Documents in these folders are converted and kept up to date.</p>",
-                  actions="<a class='button primary' href='/folders/add'>Add a folder</a>", notice=NOTICES.get(q.get("m"), ""))
+                  actions="<a class='button primary' href='/folders/add'>Add a folder</a>",
+                  notice="Settings saved." if busy and q.get("m") == "saved" else NOTICES.get(q.get("m"), ""))
 
     def folder_place(self, s, q):
         """Choose where the second text copy of a collection is kept."""
@@ -1505,7 +1608,7 @@ class Handler(BaseHTTPRequestHandler):
             message = (
                 f"<p class='note warn' role='alert'><b><code>{E(smb_path(APP.cfg, at))}</code> was not found.</b> Check the spelling, or "
                 "look for it in the list. If the folder is a new dataset, restart the app in TrueNAS once, then it appears here.</p>"
-            ) if os.path.ismount(shares) else (
+            ) if on_mount(shares, shares) else (
                 f"<div class='note warn' role='alert'><p><b>DocWeb has no access to <code>{E(smb_path(APP.cfg, at))}</code>.</b> "
                 "Check the spelling first. If it is right, the folder is not shared with the app yet: DocWeb sees only folders that "
                 "were approved for it.</p><p>Send these two lines to whoever manages the NAS. They go under "
@@ -1594,7 +1697,7 @@ class Handler(BaseHTTPRequestHandler):
         why = overlap(cols, at)
         if why:
             return f"{top}<p class='note warn'>{E(why[2])}</p></aside>"
-        if not (n["docs"] or n["unsupported"] or n["copies"]) and n["complete"] and os.path.ismount(APP.cfg["shares_root"]):
+        if not (n["docs"] or n["unsupported"] or n["copies"]) and n["complete"] and on_mount(APP.cfg["shares_root"], APP.cfg["shares_root"]):
             top += "<p class='note warn'>No documents were found here. If this is a new dataset, restart the app in TrueNAS once.</p>"
         if inside_own(base, APP.cfg["shares_root"], own_ids(APP.cfg)):
             return f"{top}<p class='note warn'>{OWN_FOLDER}</p></aside>"
@@ -1609,7 +1712,7 @@ class Handler(BaseHTTPRequestHandler):
                 "<p class='hint'>People see this name in search and as a folder of text copies. It cannot be changed later.</p>"
                 f"{check('beside', 'Write a text copy next to each original', True)}"
                 f"{check('library', 'Write a second text copy', True)}"
-                f"<label>Place for the second copy<input name='library_at' placeholder='{E(smb_path(APP.cfg, 'Share/Folder'))}'></label>"
+                "<label>Place for the second copy<input name='library_at' placeholder='Empty: default Text Library'></label>"
                 "<p class='hint'>Paste a folder path, or leave it empty for the Text Library. You can change it later.</p></div>"
                 "<p class='hint'>Readers who may open all collections can open the documents of this folder too.</p>"
                 "<button class='primary'>Add this folder</button></form></aside>")
@@ -1690,6 +1793,51 @@ class Handler(BaseHTTPRequestHandler):
 
     # -------------------------------------------------------------- system (admin)
 
+    def live_page(self, s, q):
+        values = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query, keep_blank_values=True).get("after")
+        if values and (len(values) != 1 or not re.fullmatch("[0-9]{1,19}", values[0]) or int(values[0]) >= 2**63):
+            return self.send("Invalid event id", 400)
+        after = int(values[0]) if values else 0
+        reg = APP.register()
+        progress = reg.get_state("progress") or {}
+        kind, head, text = self.worker_state(s, reg, progress, {n: reg.counts(n) for n in self.allowed(s)})
+        top = f"<p class='status {kind}'><b>{E(head)}.</b> <bdi>{E(text)}</bdi></p>"
+        hb = reg.get_state("heartbeat") or {}
+        if hb.get("ts"):
+            top += f"<p>Last sign of life {elapsed(hb['ts'])} ago</p>"
+        if progress:
+            if progress.get("moved") and progress["phase"] not in ("idle", "paused"):
+                top += f"<p>Last progress {elapsed(progress['moved'])} ago</p>" + stuck(progress, kind)
+            for name, info in progress.get("reading", {}).items():
+                top += f"<p><b><bdi>{E(name)}</bdi></b>: reading files, {int(info['files']):,} so far, for {elapsed(info['since'])}</p>"
+            rows = []
+            for doc in progress.get("running", []):
+                row = dict(doc, id=int(doc["id"]), rel_path=doc["path"], ext=Path(doc["path"]).suffix)
+                page = f"page {int(doc['page'])} of {int(doc['pages'])}" if doc.get("page") and doc.get("pages") else ""
+                rows.append(f"<tr><td>{self.row_link(row)}</td><td>{page}</td><td>{elapsed(doc['since'])}</td></tr>")
+            top += table(["Document", "Page", "Elapsed"], rows, "No documents running.")
+        newest = reg.con.execute("SELECT MAX(id) FROM events").fetchone()[0] or 0
+        events = reg.con.execute("SELECT * FROM events WHERE id>? AND id<=? AND action!='new' ORDER BY id "
+                                 + ("ASC" if values else "DESC") + " LIMIT 200", (after, newest)).fetchall()
+        events = events if values else events[::-1]
+        last = events[-1]["id"] if values and len(events) == 200 else newest      # the rest comes with the next answer
+        lines = []
+        for event in events:
+            label = EVENT_LABEL.get(event["action"], event["action"].replace("_", " ").capitalize())
+            error = " class='error'" if event["level"] in ("ERROR", "WARNING", "WARN") else ""
+            lines.append(f"<li{error}><time>{E(event['ts'][11:19] if len(when(event['ts'])) == 5 else when(event['ts']))}</time> "
+                         f"<b>{E(label)}</b> <bdi>{E(event['collection'] or 'System')}</bdi> "
+                         f"<bdi>{E(event['detail'] or '')}</bdi></li>")
+        log = "".join(lines)
+        if values:
+            return self.send(json.dumps(dict(top=top, log=log, last=last)), ctype="application/json")
+        body = (f"<div id='snapshot'>{top}</div><h2>Activity</h2>"
+                "<div id='filters' hidden><button type='button' aria-pressed='false'>Pause scrolling</button> "
+                "<button type='button' aria-pressed='false'>Errors only</button></div>"
+                "<p id='connection' role='status'></p>"
+                f"<ol id='terminal' data-last='{last}' tabindex='0' aria-label='Recent activity'>{log}</ol>")
+        self.page(s, "Live activity", body)
+
     def admin(self, s, q):
         con = APP.control()
         kind, head, text = self.worker_state(s, APP.register())
@@ -1728,7 +1876,7 @@ class Handler(BaseHTTPRequestHandler):
         body.append("<details><summary>Who did what (latest 100)</summary>"
                     + table(("Time", "User", "Address", "Action", "Detail"), rows, "Nothing yet.") + "</details>")
         self.page(s, "System", "".join(body), lead=f"<p>DocWeb {VERSION}</p>",
-                  actions="<a class='button' href='/reports'>Daily reports</a>", notice=NOTICES.get(q.get("m"), ""))
+                  actions="<a class='button' href='/live'>Live activity</a><a class='button' href='/reports'>Daily reports</a>", notice=NOTICES.get(q.get("m"), ""))
 
     def queue_command(self, s, command, args):
         con = APP.control()
@@ -1758,12 +1906,15 @@ def first_run():
     return bool(SETUP_CODE) and not APP.control().execute("SELECT 1 FROM users LIMIT 1").fetchone()
 
 
-def wait_for_worker(seconds=180):
+def wait_for_worker(seconds=180.0):
     """An app installed from install.yaml gets settings and certificate from the worker. Never start without them."""
     from .first_start import wanted
     end = time.monotonic() + seconds
     while True:
         lacks = [str(p) for p in wanted() if not p.exists()]
+        if setup_dir():                    # opening a missing user database would make an empty one, and that would replace the saved users
+            lacks += [str(p) for p in [setup_dir() / "control/control.db"] if not p.exists()]
+            lacks += ["restored users"] if (config_path().parent.parent / "control/restored").exists() else []
         if not lacks:
             try:
                 db = config_path().parent.parent / "register/register.db"
@@ -1795,17 +1946,65 @@ def tls_files(env=os.environ):
     return cert, key
 
 
-def serve(host="0.0.0.0", port=8095):
-    global APP, SETUP_CODE, TLS
-    if os.environ.get("FTC_ADDRESS"):
-        wait_for_worker()
-    APP = App()
-    con = APP.control()
+def open_app():
+    """Settings and worker are there: from now on the real pages answer."""
+    global APP, SETUP_CODE
+    app = App()
+    con = app.control()
     if not con.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
         code = secrets.token_hex(6)
         SETUP_CODE = f"{code[:4]}-{code[4:8]}-{code[8:]}"
         print(f"No users yet. Open the web page and make the first administrator with this code: {SETUP_CODE}", flush=True)
-    files = tls_files()
+    con.close()
+    APP = app
+
+
+def open_gate(ctx):
+    """In the background: wait until the setup page was filled in and the worker runs with the settings."""
+    global GATE
+    from .setup import use_timezone
+    try:
+        while not (read_place() and config_path().is_file()):
+            time.sleep(0.5)
+        wait_for_worker(float("inf"))
+        use_timezone()
+        certs = config_path().parent.parent / "certs"
+        ctx.load_cert_chain(certs / "docweb.crt", certs / "docweb.key")
+        open_app()
+        GATE = None
+        print("DocWeb is ready.", flush=True)
+    except BaseException as e:      # noqa: BLE001 - a page that waits for ever helps nobody, Docker starts it again
+        print(f"DocWeb could not start: {e}", flush=True)
+        os._exit(1)
+
+
+def setup_certs(seconds=180):
+    """The certificate the worker makes at its first start, before anything is set up."""
+    files = [setup_dir() / "certs" / n for n in ("docweb.crt", "docweb.key")]
+    end = time.monotonic() + seconds
+    while not all(p.is_file() for p in files):
+        if time.monotonic() > end:
+            raise SystemExit("The worker made no certificate. Look at the log of docweb-worker.")
+        time.sleep(0.5)
+    return files
+
+
+def serve(host="0.0.0.0", port=8095):
+    global GATE, TLS
+    if setup_dir():
+        from .setup import Gate, stay_read_only, writable_mounts
+        if writable_mounts():              # never answer like this. Docker starts it again, normally that is enough
+            time.sleep(5)
+            raise SystemExit(f"The web page may only read the pools, but can write to {', '.join(sorted(writable_mounts().values()))}."
+                             " DocWeb starts it again. If this stays, restart the app. It needs TrueNAS 24.10 or newer.")
+        threading.Thread(target=stay_read_only, daemon=True).start()
+        files = setup_certs()
+        GATE = Gate(icon, hash_password)
+    else:
+        if os.environ.get("FTC_ADDRESS"):
+            wait_for_worker()
+        open_app()
+        files = tls_files()
     httpd = Server((host, port), Handler)
     scheme = "http"
     if files:
@@ -1817,6 +2016,8 @@ def serve(host="0.0.0.0", port=8095):
         # the handshake happens in the thread of each connection, so one that stays silent does not stop the others
         httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
         scheme, TLS = "https", True
+    if GATE:
+        threading.Thread(target=open_gate, args=(ctx,), daemon=True).start()
     print(f"DocWeb {VERSION} on {scheme}://{host}:{port}", flush=True)
     httpd.serve_forever()
 

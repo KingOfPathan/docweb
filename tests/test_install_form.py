@@ -68,7 +68,7 @@ class InstallPage(unittest.TestCase):
 
 
 ANSWERS = dict(
-    address="192.0.2.10", root="/mnt/tank", access="all", folders="",
+    address="192.168.1.50", root="/mnt/tank", access="all", folders="",
     state="/mnt/fast/apps/docweb", library="/mnt/archive/TextLibrary",
     company='Office "Lifts" #2 $West', zone="UTC", port="9443",
 )
@@ -79,7 +79,7 @@ class InstallBuilder(unittest.TestCase):
     def generate(self, changes):
         start = PAGE.index("*/", PAGE.index("/* build:start")) + 2
         end = PAGE.index("/* build:end */", start)
-        template = (DEPLOY / "install.yaml").read_text(encoding="utf-8")
+        template = (DEPLOY / "install-limited.yaml").read_text(encoding="utf-8")
         data = json.dumps([template, [ANSWERS | change for change in changes]])
         script = PAGE[start:end] + "\nconst [template, answers] = " + data + """
         const results = answers.map(answer => {
@@ -113,7 +113,7 @@ class InstallBuilder(unittest.TestCase):
                 app = yaml.safe_load(text)
                 settings = app["x-settings"]
                 self.assertEqual(settings["FTC_COMPANY"], 'Office "Lifts" #2 $$West')
-                self.assertEqual(settings["FTC_ADDRESS"], "192.0.2.10")
+                self.assertEqual(settings["FTC_ADDRESS"], "192.168.1.50")
                 self.assertEqual(settings["FTC_SHARES"], "/mnt/tank")
                 self.assertEqual(settings["TZ"], "UTC")
                 worker = app["services"]["worker"]
@@ -130,10 +130,10 @@ class InstallBuilder(unittest.TestCase):
                     "/mnt/fast/apps/docweb/certs:/certs:ro",
                 ])
                 portal = app["x-portals"][0]
-                self.assertEqual(portal["host"], "192.0.2.10")
+                self.assertEqual(portal["host"], "192.168.1.50")
                 self.assertEqual(portal["port"], 9443)
-                self.assertIn("https://192.0.2.10:9443/", app["x-notes"])
-                self.assertEqual(web["ports"], ["192.0.2.10:9443:8095"])
+                self.assertIn("https://192.168.1.50:9443/", app["x-notes"])
+                self.assertEqual(web["ports"], ["192.168.1.50:9443:8095"])
                 self.assertEqual(web["environment"]["FTC_PORT"], "8095")
 
     def test_refused_answers(self):

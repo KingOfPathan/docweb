@@ -155,3 +155,153 @@ for (const b of document.querySelectorAll("button[data-show]")) {
   });
   box.form.addEventListener("submit", () => { box.type = "password"; });
 }
+
+// Setup: the time zone of this computer, and folders to click instead of typing.
+const zone = document.querySelector("select[data-zone]");
+if (zone) {
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if ([...zone.options].some((o) => o.value === here)) zone.value = here;
+}
+const shares = document.getElementById("f-shares");
+if (shares) {
+  const box = document.createElement("dialog"), crumbs = document.createElement("nav"), list = document.createElement("ul"),
+    foot = document.createElement("div"), cancel = document.createElement("button"), use = document.createElement("button");
+  let target, at = "/mnt", earlier = false;
+  box.className = "folders";
+  box.setAttribute("aria-label", "Choose a folder");
+  crumbs.className = "crumbs";
+  crumbs.setAttribute("aria-label", "Folder path");
+  foot.className = "foot";
+  cancel.type = use.type = "button";
+  cancel.textContent = "Cancel";
+  use.className = "primary";
+  foot.append(cancel, use);
+  box.append(crumbs, list, foot);
+  document.body.append(box);
+  const button = (text, path) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = text;
+    b.addEventListener("click", () => show(path));
+    return b;
+  };
+  const result = () => target.id === "f-state" && !earlier && !/\/docweb$/i.test(at) ? at + "/docweb" : at;      // never straight into a folder in use
+  const show = async (path) => {
+    let got = { error: "The folders cannot be read. Load this page again and type the code." };
+    try {
+      const r = await fetch("/setup/folders?" + new URLSearchParams({ at: path }));
+      const answer = await r.json();
+      if (r.ok || answer.error) got = answer;
+    } catch { /* the message above */ }
+    if (got.error) {
+      list.replaceChildren(Object.assign(document.createElement("li"), { textContent: got.error }));
+      use.disabled = true;
+      return;
+    }
+    at = got.at;
+    earlier = got.settings;
+    const parts = at.split("/").slice(2);
+    crumbs.replaceChildren(button("NAS", "/mnt"), ...parts.flatMap((x, i) => [
+      Object.assign(document.createElement("i"), { textContent: "/" }), button(x, "/mnt/" + parts.slice(0, i + 1).join("/"))]));
+    list.replaceChildren(...got.folders.map((x) => { const li = document.createElement("li"); li.append(button(x, at + "/" + x)); return li; }));
+    if (!got.folders.length) list.append(Object.assign(document.createElement("li"), { textContent: "No folders inside this one." }));
+    use.disabled = !parts.length;
+    use.textContent = parts.length ? "Use " + result() : "Open a pool first";
+    list.scrollTop = 0;
+  };
+  cancel.addEventListener("click", () => box.close());
+  use.addEventListener("click", () => {
+    target.value = result();
+    target.dispatchEvent(new Event("change"));
+    box.close();
+    target.focus();
+  });
+  for (const b of document.querySelectorAll("button[data-folder]")) {
+    b.hidden = false;
+    b.addEventListener("click", async () => {
+      target = document.getElementById(b.dataset.folder);
+      const typed = target.value.trim();
+      list.replaceChildren();
+      box.showModal();
+      if (typed.startsWith("/mnt/")) await show(typed);
+      if (use.disabled || !typed.startsWith("/mnt/")) await show("/mnt");       // nothing typed yet, or not there
+    });
+  }
+  // the folder of an earlier installation: its short page asks for no new administrator
+  document.getElementById("f-state")?.addEventListener("change", async (e) => {
+    const path = e.target.value.trim();
+    try {
+      const got = await (await fetch("/setup/folders?" + new URLSearchParams({ at: path }))).json();
+      if (got.settings && e.target.value.trim() === path) location.href = "/setup?" + new URLSearchParams({ use: got.at });
+    } catch { /* the server looks again when the form is sent */ }
+  });
+  // the usual places on the same pool, as long as nobody typed something else
+  const usual = { "f-state": "/apps/docweb", "f-library": "/TextLibrary" };
+  shares.addEventListener("change", () => {
+    const pool = shares.value.trim().match(/^\/mnt\/[^/]+/)?.[0];
+    for (const id in usual) {
+      const el = document.getElementById(id);
+      if (pool && el && (!el.value || el.value === el.dataset.usual)) el.value = el.dataset.usual = pool + usual[id];
+    }
+  });
+}
+
+const terminal = document.getElementById("terminal");
+if (terminal) {
+  const snapshot = document.getElementById("snapshot");
+  const connection = document.getElementById("connection");
+  const filters = document.getElementById("filters");
+  const [pause, errors] = filters.querySelectorAll("button");
+  filters.hidden = false;
+  function follow() {
+    if (pause.getAttribute("aria-pressed") === "false") terminal.scrollTop = terminal.scrollHeight;
+  }
+  for (const button of [pause, errors]) {
+    button.addEventListener("click", () => {
+      const pressed = button.getAttribute("aria-pressed") === "false";
+      button.setAttribute("aria-pressed", String(pressed));
+      if (button === errors) terminal.classList.toggle("errors", pressed);
+      follow();
+    });
+  }
+  follow();
+  let started = performance.now();
+  const tick = setInterval(() => {
+    if (document.hidden) return;
+    const delta = Math.round((performance.now() - started) / 1000);
+    for (const span of snapshot.querySelectorAll("[data-seconds]")) {
+      const seconds = Number(span.dataset.seconds) + delta;
+      const m = Math.floor(seconds / 60), h = Math.floor(m / 60);        // same rule as duration() in web.py
+      span.textContent = [[h, "h"], [m % 60, "min"], [h ? 0 : seconds % 60, "s"]].filter(([n]) => n).map((x) => x.join(" ")).join(" ") || "0 s";
+    }
+  }, 1000);
+  let pending = false;
+  const poll = setInterval(async () => {
+    if (pending || document.hidden) return;
+    pending = true;
+    try {
+      const response = await fetch("/live?after=" + terminal.dataset.last, {cache: "no-store", signal: AbortSignal.timeout(20000)});
+      if (response.redirected || [401, 403].includes(response.status)) {
+        clearInterval(poll);
+        clearInterval(tick);
+        connection.innerHTML = "Updates stopped. <a href='/login'>Sign in again</a>.";
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      const at = snapshot.contains(document.activeElement) && document.activeElement.getAttribute("href");
+      snapshot.innerHTML = data.top;
+      started = performance.now();
+      if (at) [...snapshot.querySelectorAll("a")].find((a) => a.getAttribute("href") === at)?.focus({preventScroll: true});
+      terminal.dataset.last = data.last;
+      terminal.insertAdjacentHTML("beforeend", data.log);
+      while (terminal.childElementCount > 200) terminal.firstElementChild.remove();
+      follow();
+      if (connection.textContent) connection.textContent = "";
+    } catch {
+      if (!connection.textContent) connection.textContent = "Updates interrupted. Retrying.";
+    } finally {
+      pending = false;
+    }
+  }, 5000);
+}

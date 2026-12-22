@@ -5,11 +5,11 @@ Turns the documents on your NAS into plain text you can search, offline, without
 DocWeb watches the folders you choose on a TrueNAS (or any Docker) machine. For every PDF, scan, Word, Excel, PowerPoint, e-mail or image it writes a Markdown text copy, and it gives you a web page to search and read them. The text copies are also cheap, clean input for AI tools. DocWeb itself uses no AI and sends nothing anywhere.
 
 - **Scans included.** Text recognition in English and Arabic, also for pages scanned sideways or upside down.
-- **Full-text search** with phrases, AND, OR, NOT, brackets and word beginnings. Opens the right page beside the original.
+- **Full-text search** with phrases, AND, OR, NOT, brackets and word beginnings. Opens the text at the right place, for PDFs with the same page of the original beside it.
 - **Connections.** Shows documents that mention each other, identical files and other editions.
 - **Careful with your files.** Originals are never changed, text that a person wrote is never overwritten, and nothing is deleted. Old copies move to a `_Retired` folder.
 - **Private by design.** The container that reads documents has no network at all.
-- **Updates with a way back.** One command from your PC installs a new version, one takes it back. A version that does not start is taken back by itself.
+- **Updates with a way back.** See [update and recovery instructions](docs/INSTALL.md) before changing versions.
 - **Leaves cleanly.** Delete it on the TrueNAS Apps page like any other app. Documents, text copies and settings stay.
 - **Your name on it.** Setup asks for your company name and shows it on the sign in page and in the menu.
 
@@ -17,20 +17,27 @@ DocWeb watches the folders you choose on a TrueNAS (or any Docker) machine. For 
 
 ## Offline, always
 
-DocWeb runs entirely on your own machine. It sends no documents, no text and no statistics anywhere, uses no cloud and no AI service, and does not look for updates. The part that reads your documents has no network at all. Only TrueNAS goes online, to download the version that you install.
+DocWeb runs entirely on your own machine. It sends no documents, no text and no statistics anywhere, uses no cloud and no AI service, and does not look for updates. The part that reads your documents has no network at all. Only TrueNAS or Docker goes online, to download the version you install and to see whether there is a newer one. Your browser goes online when you open this page or the online install form.
+
+**Before you install**
+
+DocWeb gets access to `/mnt`, so technically to every pool and folder on this NAS, whatever the share permissions say. It needs this so that you can choose folders by clicking and never edit this file. It reads documents only in folders you choose, and writes only text copies and its own files. The part that writes has no network. The data of other apps under `/mnt/.ix-apps` is hidden from it, but app data in ordinary folders is not. If that is too much, use `install-limited.yaml`.
 
 ## Install
 
 **New to this? [docs/INSTALL.md](docs/INSTALL.md), part A, explains every click and every word,** and what to do when something does not work. You need no commands and no experience with YAML. This is the short form, for TrueNAS 24.10 or newer:
 
-1. **Look up** the IP address of your NAS and the path of a shared folder. TrueNAS shows the path under **Shares**, for example `/mnt/tank/Documents`.
-2. **Make a test folder** in it and put about 20 copies of documents there. Do not start with your real folder.
-3. Open the [install form](https://kingofpathan.github.io/docweb/) or double-click `install-form.html` from the newest release to work offline. Your answers stay in the browser.
-4. Fill in the form. **Everything in that folder** lets DocWeb open everything there whatever the share permissions say. Never give it all of `/mnt`. If your apps have a pool of their own, leave that pool out. To limit access choose **Only the folders I list here**.
-5. Press **Make the text**, then **Copy the text**. In TrueNAS open **Apps**, **Discover Apps**, then the three dots and **Install via YAML**. Name it `docweb`, paste the text and save.
-6. Press **Open DocWeb**. Use the code in the log of `docweb-web` to make the first administrator. Under **Folders**, press **Add a folder** and choose the test folder. Only folders chosen by administrators are converted.
+1. Open [install.yaml](https://github.com/kingofpathan/docweb/releases/latest/download/install.yaml). If it downloads, open it in a text editor. Copy everything with **Ctrl+A**, then **Ctrl+C**. Leave it unchanged.
+2. In TrueNAS open **Apps**, **Discover Apps**, the three dots, then **Install via YAML**. Name it `docweb`, paste with **Ctrl+V** and press **Save**.
+3. When it says **Running**, press **Open DocWeb**. Check that the address is your NAS before accepting the browser warning. DocWeb made its own certificate.
+4. In TrueNAS open **Apps**, **docweb**, **Workloads**, **docweb-web**, **View Logs**. Type the latest setup code into DocWeb.
+5. On one page choose the folder holding your shares, the settings folder and the Text Library. Check the NAS address and time zone, enter an optional company name and create an administrator with a password of at least 10 characters. Submit and sign in.
 
-You can still [edit `install.yaml` by hand](docs/INSTALL.md#edit-installyaml-by-hand).
+Start with copies of a few contracts under **Folders**, **Add a folder**. This installation without edits has not yet been tried on a real TrueNAS. The limited one below runs on TrueNAS 25.10.
+
+### Limited access
+
+Only if you want to restrict access, open the [limited install form](https://kingofpathan.github.io/docweb/) or open `install-form.html` from the release offline. It fills in `install-limited.yaml` in your browser. Choose one folder of shares or **Only the folders I list here**. DocWeb can also reach its settings and Text Library. Press **Make the text**, then **Copy the text**. Paste that into TrueNAS and use the log code to create the administrator.
 
 By default a text copy is written **beside each document**, and a second one into the Text Library. You can switch each of them off for every collection.
 
@@ -54,11 +61,13 @@ Inside the package the program is called `ftc` (full text converter), its first 
 ## Tests
 
 ```sh
-python3 -m unittest tests/test_regression.py
+python3 -m unittest discover tests
 ```
 
 Needs Python 3.11 or newer with PyYAML, openpyxl and xlrd, and poppler-utils, tesseract-ocr (eng, ara) and pandoc. The image has all of them. All test documents are generated. Two tests are skipped: they compare with a release that was never published.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). It comes without any warranty: keep backups, and treat the original document as the only authority. The font Atkinson Hyperlegible has its own licence, `ftc/static/atkinson-OFL.txt`.
+MIT, see [LICENSE](LICENSE). It comes without any warranty: keep backups, and treat the original document as the only authority. The font and the programs in the container image have their own licences, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+DocWeb is an independent project. It is not connected with or approved by TrueNAS, GitHub, Docker or Debian. These names belong to their owners.

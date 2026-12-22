@@ -61,7 +61,10 @@ def run(*cmd, check=True, show=False):
 
 
 def number(version):
-    return tuple(int(x) for x in re.findall(r"\d+", version))
+    """Sorts versions. A test version such as 1.13.0-rc1 comes before 1.13.0."""
+    release, _, test = version.partition("-")
+    parts = lambda text: [int(x) for x in re.findall(r"\d+", text)]
+    return (*parts(release), *([-1, *parts(test)] if test else [0]))
 
 
 def inventory(folder, version):
@@ -318,13 +321,13 @@ def check_package(root):
     listing = root / "MANIFEST.sha256"
     if not listing.is_file():
         raise Stop(f"{root} is not a complete DocWeb package")
-    want = {name: digest for digest, name in (x.split("  ", 1) for x in listing.read_text("utf-8").splitlines())}
+    want = {x[66:]: x[:64] for x in listing.read_text("utf-8").splitlines()}      # sha256sum on Windows writes " *", not two spaces
     have = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*")
             if p.is_file() and p != listing and "__pycache__" not in p.parts and ".git" not in p.parts}
     wrong = sorted(k for k in want.keys() | have.keys() if want.get(k) != have.get(k))
     if wrong:
         raise Stop(f"The package is damaged or was changed: {', '.join(wrong[:5])}. Send it again.")
-    version = re.search(r'^VERSION = "([\d.]+)"', (root / "ftc/common.py").read_text("utf-8"), re.M)[1]
+    version = re.search(r'^VERSION = "([\w.-]+)"', (root / "ftc/common.py").read_text("utf-8"), re.M)[1]
     return version, hashlib.sha256(listing.read_bytes()).hexdigest()
 
 
