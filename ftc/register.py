@@ -9,7 +9,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from .common import ARABIC_DIGITS, ASCII_DIGITS, iso, normalise_for_search
+from .common import ARABIC_DIGITS, ASCII_DIGITS, iso, normalise_for_search, setup_dir
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS files (
@@ -313,7 +313,7 @@ def to_fts_query(user_query):
 
 
 def control_db(state_dir, readonly=False):
-    path = Path(state_dir) / "control" / "control.db"
+    path = (setup_dir() or Path(state_dir)) / "control" / "control.db"      # the web page may write only there
     con = connect(path, readonly)
     if not readonly:
         con.executescript(CONTROL_SCHEMA)

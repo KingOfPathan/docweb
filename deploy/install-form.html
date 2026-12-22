@@ -64,12 +64,13 @@ ol { padding-left: 24px; } li { margin: 8px 0; }
 </head>
 <body>
 <header><div>
-<h1>Install DocWeb</h1>
+<h1>Install DocWeb with limited access</h1>
+<p>Use this page only if you want to limit which folders DocWeb can reach. It fills in <code>install-limited.yaml</code>. Normally you paste <code>install.yaml</code> untouched into TrueNAS and choose folders in DocWeb. That gives DocWeb access to every pool regardless of share permissions.</p>
 <p>Answer a few questions and this page writes the text that TrueNAS needs. What you type stays in this browser. Nothing is sent anywhere.</p>
 </div></header>
 <main>
 <p class="note" id="broken" role="alert" hidden>This is the page from the source code, without the text for TrueNAS in it. Take <code>install-form.html</code> from <b>Releases</b> on GitHub.</p>
-<noscript><p class="note">This page needs JavaScript. You can also fill in <code>install.yaml</code> by hand, see INSTALL.md.</p></noscript>
+<noscript><p class="note">This page needs JavaScript. You can also fill in <code>install-limited.yaml</code> by hand, see INSTALL.md.</p></noscript>
 <form id="form" novalidate autocomplete="off">
 
 <h2>Your NAS</h2>
@@ -90,7 +91,7 @@ ol { padding-left: 24px; } li { margin: 8px 0; }
 <fieldset>
 <legend>What may DocWeb open?</legend>
 <label class="choice"><input type="radio" name="access" value="all" checked><span><b>Everything in that folder</b><span>You choose the folders later, by clicking, in DocWeb. Only the folders you choose are converted.</span></span></label>
-<label class="choice"><input type="radio" name="access" value="some"><span><b>Only the folders I list here</b><span>DocWeb cannot see anything else. Another folder later needs a change in TrueNAS.</span></span></label>
+<label class="choice"><input type="radio" name="access" value="some"><span><b>Only the folders I list here</b><span>DocWeb also needs its settings and Text Library folders. Another folder later needs a change in TrueNAS.</span></span></label>
 <div class="field" id="folders-field" hidden>
 <label for="folders">Folders, one on each line</label>
 <textarea id="folders" rows="4" placeholder="/mnt/tank/Documents" spellcheck="false" aria-describedby="folders-error"></textarea>

@@ -3,6 +3,7 @@ import datetime
 import sqlite3
 from pathlib import Path
 
+from .common import setup_dir
 from .register import Register
 
 
@@ -18,12 +19,16 @@ def _age(ts):
 
 def overdue(cfg, reg):
     limit = 180 * int(cfg["scan_minutes"])
+    progress = reg.get_state("progress") or {}
+    reads = progress.get("reading") and (_age(progress.get("moved")) or 0) < 600      # a big collection is being read, and it gets on
     paths = {src["path"] for coll in cfg["collections"] for src in coll["sources"]}
     for path in sorted(paths):
         if any(path.casefold().startswith(other.casefold() + "/") for other in paths):
             continue
         info = reg.get_state("scan:" + path) or {}
         age = _age(info.get("complete") or info.get("since") or reg.get_state("monitor_since"))
+        if reads and info.get("error") in (None, "Scan interrupted"):
+            continue
         if age is not None and age > limit:
             yield path, info
 
@@ -56,7 +61,7 @@ def worker_health(cfg):
 
 def check_databases(cfg):
     state = Path(cfg["state_dir"])
-    dbs = [state / "register" / "register.db", state / "control" / "control.db"]
+    dbs = [state / "register" / "register.db", (setup_dir() or state) / "control" / "control.db"]
     dbs += sorted((state / "register" / "search").glob("*.db"))
     out = {}
     for db in dbs:

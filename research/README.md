@@ -201,3 +201,31 @@ Asked for by a user during a first installation: give the app one big folder and
 | A wrong path makes an empty folder on the NAS, because the short form of `volumes:` creates it | Kept, because people copy such lines by hand. The long form with `create_host_path: false` would stop the start instead. Try it on TrueNAS first |
 | A locked dataset looks like an empty folder | The mounts seen at the last complete scan are kept in the register. Files that vanish together with one are held |
 | How DocWeb knows its own folders under another path | Device and inode, compared inside one container. The web container has no `/state` itself, so `config` in it is compared |
+
+### Progress and big collections (1.14.0, 22 Dec 2026)
+
+Two made-up collections of 10,000 small files each, on a PC, worker killed halfway.
+
+| Question | Found and decided |
+|---|---|
+| Convert between two portions of the reading, or beside it | First between. In a demo with long scans the reading then stood still for as long as one batch took. Now beside it: the threads convert, the main thread reads and only looks whether one is done |
+| What must be safe before a new document is registered early | How many documents the last finished scan knew, and the datasets seen. Otherwise an interrupted reading weakens the guards. Found by Codex, proved with tests that fail without it |
+| Speed against 1.13.0 | About 5% fewer documents in 48 seconds with tiny files, one run, other work on the same PC. With real documents the conversion itself takes nearly all the time |
+| Slower with every finished document | The check for a used output name reads the whole register: about 6 ms with 2,500 documents. An index would fix it, but needs a new register format. Open |
+
+### Paste the YAML untouched (1.13.0, 22 Dec 2026)
+
+Wish of the owner after a first installation: no edits and no separate page. Read in the source of TrueNAS, branch stable/goldeye, on 22 Dec 2026.
+
+| Question | Found and decided |
+|---|---|
+| Can an app write into its own YAML | No. Only TrueNAS or Docker can, and DocWeb gets access to neither. So the answers go into the settings of DocWeb |
+| What does TrueNAS check in a pasted YAML | Only `docker compose config` (`apps/custom_app_utils.py`). A mount of `/mnt` passes that check. **Not tried on a NAS** |
+| The address in the button | `0.0.0.0` in `x-portals` is replaced in the browser by the address TrueNAS was opened with (`app-info-card.component.ts`) |
+| What does Delete remove | Always `docker compose down -v`, so every Docker volume. That is why the volume holds only the place and the live users |
+| Does TrueNAS stop the app before a pool is exported | It looks for apps whose mounted folder lies inside the pool (`apps/fs_attachments.py`). `/mnt` does not, so probably not. The guide says to press Stop first |
+| `rslave` | Pools that appear later are seen, and an export on the NAS is not blocked by a copy of the mount. Docker refuses it if `/mnt` is not on a shared mount, which systemd makes it. **Not tried on a NAS** |
+| Read only and `rslave` | Found by the first run with real Docker: a mount that arrives after the start is writable, although the line says `read_only`. Docker applies read only to mounts that exist at the start. The web part now watches `/proc/self/mountinfo` and starts again (`setup.stay_read_only`) |
+| Other apps | A small empty file system covers `/mnt/.ix-apps`. App data in ordinary folders stays reachable |
+| Second opinion | Codex advised against `/mnt` as the default because of what a taken over process could reach. The owner chose it, with the warning everywhere and a limited file beside it |
+| Next step | Landlock could lock the programs to the chosen folders after setup, if the kernel of the NAS offers it |

@@ -27,8 +27,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          gh release download --repo "$GITHUB_REPOSITORY" --pattern install-form.html --dir site
-          mv site/install-form.html site/index.html
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern install-form.html --pattern install.yaml --pattern install-limited.yaml --dir site
+          for file in site/install.yaml site/install-limited.yaml; do
+            test -s "$file"
+            ! grep -q 'ghcr.io/OWNER/' "$file" || exit 1
+          done
+          cp site/install-form.html site/index.html
           grep -q "image ghcr.io/" site/index.html
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

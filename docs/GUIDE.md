@@ -2,12 +2,30 @@
 
 ## 1. Containers, cycle and formats
 
-Two containers run from the same image.
+**Before you install**
+
+DocWeb gets access to `/mnt`, so technically to every pool and folder on this NAS, whatever the share permissions say. It needs this so that you can choose folders by clicking and never edit this file. It reads documents only in folders you choose, and writes only text copies and its own files. The part that writes has no network. The data of other apps under `/mnt/.ix-apps` is hidden from it, but app data in ordinary folders is not. If that is too much, use `install-limited.yaml`.
+
+1. Open [install.yaml](https://github.com/kingofpathan/docweb/releases/latest/download/install.yaml). If it downloads, open it in a text editor. Copy everything with **Ctrl+A**, then **Ctrl+C**. Leave it unchanged.
+2. In TrueNAS open **Apps**, **Discover Apps**, the three dots, then **Install via YAML**. Name it `docweb`, paste with **Ctrl+V** and press **Save**.
+3. When it says **Running**, press **Open DocWeb**. Check that the address is your NAS before accepting the browser warning. DocWeb made its own certificate.
+4. In TrueNAS open **Apps**, **docweb**, **Workloads**, **docweb-web**, **View Logs**. Type the latest setup code into DocWeb.
+5. On one page choose the folder holding your shares, the settings folder and the Text Library. Check the NAS address and time zone, enter an optional company name and create an administrator with a password of at least 10 characters. Submit and sign in.
+
+### Limited access
+
+Only if you want to restrict access, open the [limited install form](https://kingofpathan.github.io/docweb/) or open `install-form.html` from the release offline. It fills in `install-limited.yaml` in your browser. Choose one folder of shares or **Only the folders I list here**. DocWeb can also reach its settings and Text Library. See [INSTALL A3](INSTALL.md).
+
+Stop DocWeb before locking or exporting any pool it uses. TrueNAS may leave it running. If you see **Waiting for the settings folder**, unlock or import the pool and check the path. DocWeb waits without creating replacement settings. If the Text Library or its hidden `.docweb-library` marker is missing, writes wait. Bring back the original library with its marker before restarting.
+
+### Containers
+
+Two containers run from the same image. Both use the `setup` volume in the normal installation.
 
 | Container | Network | Mounts | Job |
 |---|---|---|---|
-| `docweb-worker` | **none** | The whole folder that holds the shares or the listed folders read-write (or read-only for library-only collections), TextLibrary read-write, `<DocWeb folder>` read-write | Scans, converts, writes both copies, keeps register and search indexes. |
-| `docweb-web` | Your network, port 8095 | Same folders, TextLibrary, register and config **read-only**. Only `control/` writable. | Status, search, admin commands queued for the worker. |
+| `docweb-worker` | **none** | `/mnt` read-write by default. With limited access, the whole folder that holds the shares or the listed folders read-write (or read-only for library-only collections), TextLibrary read-write, `<DocWeb folder>` read-write | Scans, converts, writes both copies, keeps register and search indexes. |
+| `docweb-web` | Your network, port 8095 | Same folders, TextLibrary, register and config **read-only**. Writes to `setup` or, with limited access, `control/`. | Status, search, admin commands queued for the worker. |
 
 Both use a read-only container file system, `no-new-privileges`, and drop every Linux capability except the few they need (section 6).
 
@@ -71,9 +89,9 @@ If a dataset is locked or not mounted, **Admin** shows the problem. DocWeb holds
 
 ### Adding a folder later
 
-Only DocWeb administrators choose folders. Only chosen folders are converted. DocWeb can open everything you give it whatever the share permissions say. Never give it all of `/mnt`. If your apps have a pool of their own, leave that pool out.
+Only DocWeb administrators choose folders. Only chosen folders are converted. For changes to the shares root or settings location see [INSTALL A3](INSTALL.md).
 
-1. With **Everything in that folder**, a new folder needs no change in TrueNAS. Restart the app once for a new dataset. With **Only the folders I list here**, a folder outside the listed paths needs two lines. Paste its path under **Folders** to get them. Add one line per container in the Compose file and update the app (see A3 in [INSTALL.md](INSTALL.md)). Use `/shares/<Share>/<same folders>` and end the web line with `:ro`. For a library-only collection (`beside: false`), the worker line can also end with `:ro` to prevent writes.
+1. Normally, or with **Everything in that folder**, a new folder needs no change in TrueNAS. Restart the app once for a new dataset. With **Only the folders I list here**, a folder outside the listed paths needs two lines. Paste its path under **Folders** to get them. Add one line per container in the Compose file and update the app (see A3 in [INSTALL.md](INSTALL.md)). Use `/shares/<Share>/<same folders>` and end the web line with `:ro`. For a library-only collection (`beside: false`), the worker line can also end with `:ro` to prevent writes.
 2. Open **Folders**, then **Add a folder**. Open the folder, or paste its path from Windows Explorer, check the number of documents, choose a new or existing collection and press **Add this folder**. Conversion starts by itself. To look first, press Pause before adding, run `audit`, then Resume. Editing `ftc.yaml` still works.
 
 Name rules: up to 100 characters, no `/ \ < > : " | ? *`, not starting with `_` or `.`, not a reserved name. Paths are relative to the shares, without `..`. Refused entries are shown on the System page and in the log. A folder inside another configured folder is processed once, by the first.
@@ -128,7 +146,9 @@ Retired copies are removed from search and catalogs. Nothing is deleted. If the 
 
 ## 4. Daily operation
 
-Home shows administrators the next scan and the oldest waiting time. Each batch takes up to 40 documents, half from the oldest waiting work and half from the newest. A due scan runs between batches. Pause lets running documents finish and stops new starts until Resume.
+Home shows the progress of each collection you may open. Administrators also see the next scan and the oldest waiting time. The collections take turns, and within each the oldest and the newest waiting document. Pause lets running documents finish and stops new starts until Resume.
+
+**Is it working or stuck?** Administrators open **Live activity** (**System**, or **Watch it live** on Home). "Last sign of life" says that the program runs. "Last progress" says that the work gets on: a file was read, a page or a document finished. If it stands still for more than 10 minutes, a notice appears. One document may take about 2 hours (`per_document_timeout`), then DocWeb goes on with the next. The page only shows, it cannot change anything.
 
 Search suggestions stay within the selected collection and your access rights. When the page says "showing up to", use **All matches in this document** to read more results in page order. If you see "text from an earlier version", check the original. On restart the worker restores interrupted search updates from matching copies. Run `validate` to check for different page counts.
 
@@ -168,7 +188,7 @@ docker exec docweb-worker python3 -m ftc <command>
 | Catalog per collection | `TextLibrary/<collection>/_CATALOG.md`, or in the place chosen for the collection |
 | Guide for AI tools | `TextLibrary/README-for-AI.md` |
 | Register and search | `<DocWeb folder>/register/` |
-| Users, commands, audit trail | `<DocWeb folder>/control/control.db` |
+| Users, commands, audit trail | Live in `setup` for normal installations, copied by the worker to `<DocWeb folder>/control/control.db` |
 
 ## 5. HTTPS
 
@@ -176,9 +196,9 @@ DocWeb reads a certificate and key from `certs/docweb.crt` and `certs/docweb.key
 
 ## 6. Security summary
 
-- The worker has no network. The web page listens on the one address you gave.
-- **Both containers run as root** with a read-only file system, `no-new-privileges` and almost all capabilities dropped. The worker keeps DAC_OVERRIDE, DAC_READ_SEARCH and FOWNER so it can work in folders with any permissions without changing them. This means it can read and write everything inside the folders you mount. Mount only what it needs.
-- The web container has every mount read-only except its own `control` folder. It keeps DAC_READ_SEARCH only.
+- The worker has no network. The normal web page listens on every NAS address. Restrict port 8095 to your trusted network.
+- **Both containers run as root** with a read-only file system, `no-new-privileges` and almost all capabilities dropped. The worker keeps DAC_OVERRIDE, DAC_READ_SEARCH and FOWNER so it can work in folders with any permissions without changing them. This means it can read and write everything inside the folders you mount. Use limited access to restrict these mounts.
+- The web container has read-only NAS access with a writable `setup` volume, or a writable `control` folder for limited access. It keeps DAC_READ_SEARCH only.
 - Every write and move is checked against its root after resolving symbolic links. Files DocWeb did not make are never overwritten.
 - Web: scrypt password hashes, hashed session tokens, HttpOnly SameSite=Strict cookies, CSRF tokens, limits on wrong passwords per user and per address, a collection check on every request, admin pages for admins only, an audit trail of logins, views, searches and commands.
 - **The Text Library and the copies beside the originals hold the full text of your documents.** Give the Text Library share only to people who may read everything in it. DocWeb does not read the permissions of your shares: what a viewer sees on the web page is decided by the collections you give that user.

@@ -9,13 +9,26 @@ import shutil
 from pathlib import Path
 
 from .common import open_regular, regular_bytes
-from .common import MARKER, OUT_SUFFIX, VERSION, contained, iso, library_places, sha256_file, smb_path, yaml_str
+from .common import LIBRARY_MARK, MARKER, OUT_SUFFIX, VERSION, contained, iso, library_places, library_ready, sha256_file, smb_path, yaml_str
 
 MAX_NAME_BYTES = 240          # ZFS and SMB allow 255 bytes per name; keep room for retirement suffixes
 
 
 class UnsafePath(Exception):
     pass
+
+
+class LibraryAway(UnsafePath):
+    """The Text Library is not there now, for example its pool is locked. The document waits, it has not failed."""
+
+
+LIBRARY = None                # with the setup page: the Text Library, set by the worker. See check_library
+
+
+def check_library(root):
+    """Every write into the Text Library and every move into its _Retired passes here, right before it happens."""
+    if LIBRARY and Path(root).is_relative_to(LIBRARY) and not (LIBRARY / LIBRARY_MARK).is_file():
+        raise LibraryAway("the Text Library is not there now. Nothing was written or moved")
 
 
 def output_name(src: Path, siblings_same_stem: bool, disambiguate: str = ""):
@@ -36,6 +49,7 @@ def output_name(src: Path, siblings_same_stem: bool, disambiguate: str = ""):
 
 def check_target(path: Path, root):
     """Refuse any write, move or retirement outside its permitted root (symlinks resolved)."""
+    check_library(root)
     if not contained(path.parent if not path.exists() else path, root) or path.is_symlink():
         raise UnsafePath(f"refused: {path} is outside {root} or is a symbolic link")
 
@@ -302,6 +316,7 @@ def pages_from_markdown(text):
 
 def retire(library_root: Path, library_rel: str):
     """Move a library copy to _Retired/<date>/... Never deletes."""
+    check_library(library_root)            # an empty folder of a locked pool does not mean that the copy is gone
     src = library_root / library_rel
     if not src.exists() or library_rel.startswith("_Retired/"):
         return library_rel if src.exists() else None
@@ -417,6 +432,8 @@ Generated {when} by DocWeb {version}.
 
 
 def write_readme(cfg):
+    if not library_ready(cfg):
+        return
     root = Path(cfg["library_root"])
     names = ", ".join(f"`{c['name']}`" + (f" (kept in `{smb_path(cfg, c['library_at'])}`)" if c["library_at"] else "")
                       for c in cfg["collections"]) or "(none configured yet)"

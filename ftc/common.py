@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-VERSION = "1.12.0"
+VERSION = "1.14.0-rc1"
 MARKER = 'processor: "ftc '            # present in the front matter of every file ftc writes
 OUT_SUFFIX = " - Full Text.md"
 
@@ -92,7 +92,39 @@ def setup_logging(state_dir):
     root.addHandler(sh)
 
 
+def setup_dir():
+    """The Docker volume of an app installed with an unedited install.yaml, or None for all other installations."""
+    return Path(os.environ["FTC_SETUP"]) if os.environ.get("FTC_SETUP") else None
+
+
+def host_root():
+    """/mnt of the NAS inside the containers."""
+    return Path(os.environ.get("FTC_HOST", "/host"))
+
+
+def host_path(nas_path):
+    return host_root() / nas_path.removeprefix("/mnt/")
+
+
+def read_place():
+    """The settings folder chosen on the setup page, as a path of the NAS. None before that."""
+    try:
+        return json.loads((setup_dir() / "place.json").read_text("utf-8"))["state"]
+    except FileNotFoundError:
+        return None
+
+
+LIBRARY_MARK = ".docweb-library"      # tells the Text Library from the empty folder of a locked dataset
+
+
+def library_ready(cfg):
+    return not setup_dir() or (Path(cfg["library_root"]) / LIBRARY_MARK).is_file()
+
+
 def config_path():
+    if setup_dir():
+        place = read_place()
+        return (host_path(place) if place else setup_dir() / "none") / "config/ftc.yaml"
     return Path(os.environ.get("FTC_CONFIG", "/state/config/ftc.yaml"))
 
 
@@ -367,6 +399,13 @@ def on_mount(path, stop):
     """True if path, or a folder between it and stop, is a mount point. Also stop itself, when a whole pool is shared."""
     p = Path(os.path.realpath(path))
     stop = Path(os.path.realpath(stop))
+    host = Path(os.path.realpath(host_root())) if setup_dir() else None
+    if host and (stop == host or host in stop.parents):      # only pools count, /mnt itself holds none of the data
+        while p != host and host in p.parents:
+            if os.path.ismount(p) or (os.environ.get("FTC_TEST_MOUNTS") and p.parent == host):
+                return True
+            p = p.parent
+        return False
     while p != stop and stop in p.parents:
         if os.path.ismount(p):
             return True

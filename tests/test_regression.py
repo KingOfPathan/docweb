@@ -1898,6 +1898,23 @@ class T23Update(Env):
         kept = json.loads(self.log.read_text("utf-8").splitlines()[-1])["backup"]
         self.assertEqual(self.query(f"updates/{kept}/control/control.db", "SELECT username FROM users ORDER BY rowid"), ["before", "after"])
 
+    def test_test_versions_sort_before_the_release(self):
+        sys.path.insert(0, str(HERE / "deploy"))
+        self.addCleanup(sys.path.remove, str(HERE / "deploy"))
+        from update import check_package, number
+        order = ["1.9.1", "1.12.0", "1.13.0-rc1", "1.13.0-rc2", "1.13.0", "1.13.1"]
+        self.assertEqual(sorted(reversed(order), key=number), order)
+        self.assertEqual(check_package(self.package("9.0.0-rc1"))[0], "9.0.0-rc1")
+
+    def test_list_of_files_made_on_windows(self):
+        sys.path.insert(0, str(HERE / "deploy"))
+        self.addCleanup(sys.path.remove, str(HERE / "deploy"))
+        from update import check_package
+        root = self.package("9.0.0")
+        listing = root / "MANIFEST.sha256"
+        listing.write_text(listing.read_text("utf-8").replace("  ", " *"), "utf-8")
+        self.assertEqual(check_package(root)[0], "9.0.0")
+
     def test_refused_before_anything_changes(self):
         before = self.compose.read_text("utf-8")
         damaged = self.package("9.0.0")
@@ -2241,7 +2258,7 @@ class T25InstallFromYaml(Env):
 
     def test_yaml_is_the_same_app_as_compose(self):
         load = lambda n: yaml.safe_load((HERE / "deploy" / n).read_text("utf-8"))
-        a, b = load("compose.yaml"), load("install.yaml")
+        a, b = load("compose.yaml"), load("install-limited.yaml")
         self.assertNotIn("volumes", b)
         for name in ("worker", "web"):
             x, y = a["services"][name], b["services"][name]

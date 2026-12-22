@@ -10,6 +10,7 @@ import fnmatch
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -17,11 +18,11 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import extract as ex
+from . import extract as ex, output
 from .common import open_regular, regular_bytes
 from .common import (OUT_SUFFIX, SKIP_DIRS, SKIP_FILE_PREFIXES, SUPPORTED, UNSUPPORTED, VERSION,
                      config_errors, contained, exists_exact, expected_share_rel, in_window, is_text, iso,
-                     library_places, library_root, load_config, log,
+                     LIBRARY_MARK, host_root, library_places, library_ready, library_root, load_config, log, setup_dir,
                      inside_own, is_own, now, on_mount, own_ids, rel_for_share_rel, save_config, sha256_bytes, sha256_file, smb_path,
                      source_for_rel, validate_collections)
 from .output import support_owned, write_support
@@ -40,17 +41,32 @@ class TmpFull(OSError):
     """Not enough temporary space now. The file waits for the running ones (the next batch), it has not failed."""
 
 
+class ScanStopped(Exception):
+    """A request waits, for example other collections. The reading ends here and is taken up again right after it. What is
+    in the register already is not read again."""
+
+
 class Worker:
+    READ_SLICE = 20                   # while a collection is read: look for requests and waiting documents after so many seconds
+    changed = 0                       # documents handled since the lists were written
+    _beside_due = 0
+    _stops, _stop_from = 0, 0         # readings in a row that a request ended, and from when the next may be ended
+    looping, reading, _turn = False, False, None     # reading: loop() reads collections, documents are converted beside it
+    _beside, _ending = None, False    # the batch that runs beside the reading, and whether it takes no more documents
+    _log_due = 0
+    phase, phase_coll, phase_since, moved = "idle", None, None, None      # what the pages show, see tell()
     _tmp_lock = threading.Lock()      # one worker process, so one lock for all its threads
     _tmp_reserved = {}
     def __init__(self, cfg=None):
         self.cfg = cfg or load_config()
+        output.LIBRARY = Path(self.cfg["library_root"]) if setup_dir() else None
         self.state_dir = Path(self.cfg["state_dir"])
         self.reg = Register(self.state_dir)
         self.ctl = control_db(self.state_dir)
         self.tools = ex.tool_versions()
         self.indexes = {}
         self.current = None
+        self.running, self.read = {}, {}      # documents being converted, collections being read
         self.held = None          # collections whose library copies are out of reach, worked out before every scan
 
     # ------------------------------------------------------------ helpers
@@ -100,12 +116,19 @@ class Worker:
         """Folder the library copies of a collection are in now. The setting library_at is a wish until they were moved."""
         return library_places(self.cfg, self.reg, coll["name"])[0]
 
+    def library_away(self, coll):
+        """A pool can be locked at any time, also between two scans or during a long conversion.
+        A collection without library copies needs the library too: replaced and edited copies go to its _Retired."""
+        return bool(self.place_problem(self.reg.get_state(f"library_at:{coll['name']}") or "", coll["name"]))
+
     # ------------------------------------------------------------ place of the library copies
 
     def place_problem(self, at, name=None):
         """Why library copies of a collection cannot be written to this folder of the shares, or None. "" is the Text Library."""
         if not at:
-            return None
+            return None if library_ready(self.cfg) else (
+                f"the Text Library was not found: {self.cfg['library_root'].replace(str(host_root()), '/mnt', 1)}. Is its pool unlocked? If its hidden file"
+                f" {LIBRARY_MARK} was deleted, make an empty file with this name")
         inner, base, name = name or "", self.shares / at, smb_path(self.cfg, at)
         if not base.is_dir():
             return f"the folder for the text copies was not found: {name}. Bring it back. If its copies are gone for good, make an empty folder with this name"
@@ -130,16 +153,17 @@ class Worker:
             have, moving = self.reg.get_state(f"library_at:{name}") or "", self.reg.get_state(f"library_moving:{name}") or []
             try:
                 if c["library_at"] != have or moving:
+                    self.step("Moving the text copies", name)
                     problem = self.move_library(c, [have] + moving, c["library_at"])
                 else:
-                    problem = self.place_problem(have, name) if c["library"] else None
+                    problem = self.place_problem(have, name)
             except Exception as e:      # noqa: BLE001 - one collection must not stop the others
                 log.exception("text copies of %s", name)
                 problem = f"moving the text copies stopped: {e}. It is tried again at the next scan"
             if problem:
                 # copies that were not touched yet stay in use where they are
                 now_at = self.reg.get_state(f"library_at:{name}") or ""
-                stuck = self.reg.get_state(f"library_moving:{name}") or (c["library"] and self.place_problem(now_at, name))
+                stuck = self.reg.get_state(f"library_moving:{name}") or self.place_problem(now_at, name)
                 if stuck:
                     held.add(name)
                     problem += ". Nothing in this collection is converted until then"
@@ -197,12 +221,11 @@ class Worker:
         self.reg.set_state(f"library_moving:{name}", sorted({*places, want}))     # a move that is cut off goes on later
         for base, path in save:
             retire_file(base, path, base, name, "", "saved")
-        for i, (old, rel, expected) in enumerate(todo):
+        for old, rel, expected in todo:
             safe_move(old / rel, new / rel, old, new, replace=True, expected=expected,
                       save=lambda p: retire_file(new, p, new, name, Path(rel).relative_to(name).parent,
                                                  "edited copy", Path(rel).name))
-            if i % 200 == 199:
-                self.heartbeat()
+            self.pulse()
         self.reg.set_state(f"library_at:{name}", want)
         self.reg.set_state(f"library_past:{name}", sorted({*places, *(self.reg.get_state(f"library_past:{name}") or [])} - {want}))
         self.reg.set_state(f"library_moving:{name}", None)
@@ -306,10 +329,56 @@ class Worker:
 
     # ------------------------------------------------------------ scan
 
+    def step(self, phase, coll=None):
+        """Name what the worker does now. Every step that can take long needs one."""
+        if (phase, coll) != (self.phase, self.phase_coll):
+            self.phase, self.phase_coll, self.phase_since = phase, coll, iso()
+        if phase != "idle":
+            self.moved = iso()
+        self.tell(phase == "idle")
+
+    def tell(self, at_once=False):
+        """Write the state 'progress' for the web page, at most every 3 seconds. 'moved' is the last real progress,
+        so a page can tell 'alive' (heartbeat) from 'getting on'. Only the main thread calls this."""
+        if not at_once and time.monotonic() < getattr(self, "_tell_due", 0):
+            return
+        self._tell_due = time.monotonic() + 3
+        state = {
+            "ts": iso(), "moved": self.moved, "phase": self.phase, "since": self.phase_since,
+            "collection": self.phase_coll,
+            "reading": {n: {"files": r["files"], "since": r["since"]} for n, r in self.read.items()
+                        if time.monotonic() - r["start"] >= 5},      # the short look every 15 minutes is no news
+            "running": [{k: v for k, v in r.items() if v is not None} for r in list(self.running.values())]}
+        try:
+            if self.phase == "idle" and self.paused():
+                state["phase"] = "paused"
+            self.reg.set_state("progress", state)
+        except sqlite3.Error:          # only a display: the work goes on
+            log.exception("progress not written")
+            self.reg.con.rollback()
+
+    def log_counts(self):
+        """Every 10 minutes of work one line per collection in the log, counts only, never a document name."""
+        if time.monotonic() < self._log_due:
+            return
+        self._log_due = time.monotonic() + 600
+        for c in self.collections():
+            n = self.reg.counts(c["name"])
+            log.info("%s: %d ready, %d waiting, %d for the night, %d failed", c["name"], sum(n.get(s, 0) for s in DONE_STATES),
+                     sum(n.get(s, 0) for s in (*QUEUE_STATES, "retry")), n.get("deferred", 0), n.get("failed", 0) + n.get("corrupt", 0))
+
     def pulse(self):
+        """Called after each small piece of real work."""
+        self.moved = iso()
+        self.beat()
+
+    def beat(self):
+        self.tell()
         if time.monotonic() >= getattr(self, "_pulse_due", 0):
             self.heartbeat()
             self._pulse_due = time.monotonic() + 45
+            if self.looping:
+                self.log_counts()
 
     def record_scan(self, source, error):
         key = "scan:" + source["path"]
@@ -323,14 +392,59 @@ class Worker:
         errors = {source["label"]: "Scan interrupted" for source in coll["sources"]}
         for source in coll["sources"]:
             self.record_scan(source, errors[source["label"]])
+        self.read[coll["name"]] = {"files": 0, "since": iso(), "start": time.monotonic()}
+        self.step("reading", coll["name"])
         try:
             self._scan(coll, errors)
+        except ScanStopped:
+            raise
         except Exception as exc:
             for source in coll["sources"]:
                 self.record_scan(source, str(exc) or "Scan failed")
             raise
+        finally:
+            try:
+                self.end_beside()
+            finally:
+                self.read.pop(coll["name"], None)
         for source in coll["sources"]:
             self.record_scan(source, errors[source["label"]])
+
+    def between_files(self, coll, may_stop):
+        """During a long reading: keep the conversion of waiting documents going, follow pause, resume and new settings.
+        Everything here and in the batch runs in the main thread, only the extraction has threads of its own."""
+        self.read[coll["name"]]["files"] += 1
+        if not self.reading:
+            return
+        if time.monotonic() >= self._slice_due:
+            self._slice_due = time.monotonic() + self.READ_SLICE
+            self.handle_commands(only=("pause", "resume", "retry_failed"))
+            if may_stop and (self.command_waits("set_collections")
+                             or time.monotonic() >= self._stop_from and self.command_waits()):
+                raise ScanStopped()
+            if self._beside is None and (rows := self.due_rows()):
+                self._beside = self.batch(rows, between=True)
+        start = time.monotonic()
+        if self._beside is not None and start >= self._beside_due:
+            if next(self._beside, None) is None:
+                self._beside = None
+                self._slice_due = start + min(self.READ_SLICE, 1)      # the next batch soon, not after each file
+            end = time.monotonic()
+            self._beside_due = end + (end - start)      # many quick documents get half of the time, the reading the other half
+
+    def end_beside(self):
+        """No further document. Wait for the ones that run: what follows may move or retire the same documents."""
+        if self._beside is not None:
+            batch, self._beside, self._ending = self._beside, None, True
+            try:
+                while next(batch, None):
+                    time.sleep(0.2)
+            finally:
+                self._ending = False
+
+    def command_waits(self, name=None):
+        return self.ctl.execute("SELECT 1 FROM commands WHERE status='pending' AND command=COALESCE(?, command) LIMIT 1",
+                                (name,)).fetchone()
 
     def _scan(self, coll, errors):
         name = coll["name"]
@@ -369,9 +483,36 @@ class Worker:
         settle = self.cfg["settle_seconds"]
         max_bytes = self.cfg["max_file_mb"] * 1024 * 1024
         seen, new_files, walk_errors, unnamed, mounts = set(), [], {}, [], {}
-        t = time.time()
+        known_sha = {r["sha256"] for r in rows}
+        # Documents up to this id were there at the last finished scan. Kept in the register, because a reading can be
+        # interrupted after it registered many new ones, and those must not hide that many old ones are gone.
+        base = {}
+        for s_ in ok_sources:
+            base[s_["label"]] = self.reg.get_state(f"scanned_id:{name}:{s_['path']}")
+            if base[s_["label"]] is None:
+                base[s_["label"]] = max((r["id"] for r in rows), default=0)
+                self.reg.set_state(f"scanned_id:{name}:{s_['path']}", base[s_["label"]])
+        saved_mounts = {}
+
+        def remember_mounts():
+            """Before anything in a dataset is written to the register. The end of the scan writes the exact list."""
+            for s_ in ok_sources:
+                now_ = mounts.get(s_["label"], [])
+                if len(now_) > saved_mounts.get(s_["label"], 0):
+                    saved_mounts[s_["label"]] = len(now_)
+                    before = self.reg.get_state("mounts:" + s_["path"]) or []
+                    if set(now_) - set(before):
+                        self.reg.set_state("mounts:" + s_["path"], sorted({*before, *now_}))
+
+        def register_new(rel, share_rel, ext, st, sha):
+            r = self.reg.upsert(name, rel, share_rel=share_rel, ext=ext, size=st.st_size,
+                                mtime=st.st_mtime, sha256=sha, status="queued", attempts=0)
+            self.reg.event("new", rel, collection=name, file_id=r["id"])
+
         for full, rel, ext, s_ in self.walk(coll, ok_sources, walk_errors, unnamed, mounts):
             seen.add(rel)
+            remember_mounts()
+            self.between_files(coll, not allowed)
             try:
                 st = full.stat()
             except OSError as exc:
@@ -381,7 +522,7 @@ class Worker:
             reusable = row is not None and row["status"] not in ("orphan", "detached", "too_large")
             if reusable and row["size"] == st.st_size and row["mtime"] == st.st_mtime and st.st_size <= max_bytes:
                 continue
-            if abs(t - st.st_mtime) < settle:
+            if abs(time.time() - st.st_mtime) < settle:
                 continue          # still being copied, pick it up next scan (a date in the future is a wrong clock, FTC-F39)
             share_rel = f"{s_['path']}/{full.relative_to(self.shares / s_['path']).as_posix()}"
             if st.st_size > max_bytes:
@@ -394,7 +535,10 @@ class Worker:
                 walk_errors.setdefault(s_["label"], []).append(str(e))
                 self.reg.event("read_error", str(e), "ERROR", name)
                 continue
-            if row is None:
+            if row is None and sha not in known_sha:      # certainly not a moved document: it can be converted already
+                register_new(rel, share_rel, ext, st, sha)
+                known_sha.add(sha)
+            elif row is None:
                 new_files.append((rel, share_rel, ext, st, sha))
             elif reusable and row["sha256"] == sha:
                 self.reg.update_id(row["id"], size=st.st_size, mtime=st.st_mtime)
@@ -409,6 +553,7 @@ class Worker:
                 self.reg.event("name_unreadable", f"{len(unnamed)} files or folders have a name that is not valid text,"
                                f" for example {unnamed[0]}. They are skipped until they are renamed.", "WARN", name)
 
+        self.end_beside()
         # Reconcile only folders that were scanned completely. A row is missing only if its file is
         # absent both under its register path and under the source path recorded for it (FTC-F29).
         complete = {s_["label"] for s_ in ok_sources if s_["label"] not in walk_errors}
@@ -434,12 +579,13 @@ class Worker:
                 self.reg.event("scan_incomplete", f"{source['label']}: {exc}. Retirement skipped.", "ERROR", name)
                 return False
 
+        again = {n[4] for n in new_files}      # the same content at a new place: look again, it may have moved during the walk
         for r in rows:
             s_, _ = source_for_rel(coll, r["rel_path"])
             if s_ is None or s_["label"] not in complete:
                 continue
-            considered += 1
-            if r["rel_path"] not in seen and confirmed_missing(r):
+            considered += r["id"] <= base[s_["label"]]
+            if (r["rel_path"] not in seen or r["sha256"] in again) and confirmed_missing(r):
                 missing.append(r)
         missing = [r for r in missing if source_for_rel(coll, r["rel_path"])[0]["label"] in complete]
         # A dataset that is locked or not mounted looks like a folder without its files. Files that vanished together with
@@ -456,8 +602,10 @@ class Worker:
                            f" ({', '.join(m for m in lost if any(r['share_rel'].startswith(m) for r in held))}). Their copies stay."
                            " Unlock or mount it and restart the app. If it is gone for good, allow it from Admin or with"
                            f" 'python3 -m ftc allow-retire \"{name}\"'.", "ERROR", name)
-        for s_ in done:      # a lost one stays known as long as it holds files
-            old = [m for m in self.reg.get_state("mounts:" + s_["path"]) or [] if held and m + "/" in lost]
+        for s_ in done:      # a lost one stays known as long as files of it are out of reach, also if the walk still saw them
+            old = [m for m in self.reg.get_state("mounts:" + s_["path"]) or [] if m + "/" in lost
+                   and any(r["share_rel"].startswith(m + "/") and (r in held or not (self.shares / r["share_rel"]).exists())
+                           for r in rows)]
             self.reg.set_state("mounts:" + s_["path"], sorted({*old, *mounts.get(s_["label"], [])}))
         missing_by_sha = {}
         for r in missing:
@@ -465,15 +613,16 @@ class Worker:
 
         for rel, share_rel, ext, st, sha in new_files:
             self.pulse()
+            if not (self.shares / share_rel).exists():
+                continue          # moved on or deleted since the walk was there
             old = (missing_by_sha.get(sha) or [None]).pop(0) if missing_by_sha.get(sha) else None
             if old is not None and confirmed_missing(old):
                 self.follow_move(coll, old, rel, share_rel, st)
                 missing.remove(old)
                 continue
-            r = self.reg.upsert(name, rel, share_rel=share_rel, ext=ext, size=st.st_size,
-                                mtime=st.st_mtime, sha256=sha, status="queued", attempts=0)
-            self.reg.event("new", rel, collection=name, file_id=r["id"])
+            register_new(rel, share_rel, ext, st, sha)
 
+        missing = [r for r in missing if r["rel_path"] not in seen]      # it was there a moment ago: the next reading decides
         if missing:
             big = (len(missing) > int(self.cfg.get("retire_guard_min", 10))
                    and len(missing) > float(self.cfg.get("retire_guard_ratio", 0.2)) * max(considered, 1)
@@ -494,6 +643,11 @@ class Worker:
                     self.reg.event("retire_error", f"{r['rel_path']}: {e}", "ERROR", name, r["id"])
         elif not held and len(complete) == len(coll["sources"]):
             self.reg.set_state(f"retire_hold:{name}", None)      # every folder checked, nothing missing (FTC-F36)
+        newest = self.reg.con.execute("SELECT MAX(id) FROM files").fetchone()[0] or 0
+        away = {source_for_rel(coll, r["rel_path"])[0]["label"] for r in held}
+        for s_ in done:
+            if s_["label"] not in away:
+                self.reg.set_state(f"scanned_id:{name}:{s_['path']}", newest)
 
     def follow_move(self, coll, row, new_rel, new_share_rel, st):
         """A known document appeared under a new path or name. Move both copies and update their
@@ -754,7 +908,13 @@ class Worker:
 
     def extract_snapshot(self, row, src, ocr_allowed):
         """All tool calls for one document, the daytime page count included, share per_document_timeout."""
-        ex.start_deadline(int(self.cfg.get("per_document_timeout", 7200)))
+        running = self.running.get(dict(row).get("id"), {})
+
+        def on_page(page, pages):
+            running.update(page=page, pages=pages)
+            self.moved = iso()
+
+        ex.start_deadline(int(self.cfg.get("per_document_timeout", 7200)), on_page)
         try:
             return self._extract_snapshot(row, src, ocr_allowed)
         finally:
@@ -850,7 +1010,7 @@ class Worker:
                 log.exception("Could not restore index for %s", r["id"])
 
     def finish(self, row, coll, src, beside, lib, result):
-        if self.source_changed(row, src):
+        if self.source_changed(row, src) or self.library_away(coll):      # stays in the queue
             return
         status = "success_with_warnings" if result["warnings"] else "success"
         data = render(self.cfg, coll, row["share_rel"], src, row["sha256"], row["size"], row["mtime"],
@@ -915,7 +1075,10 @@ class Worker:
         self.reg.event("kept_existing", row["rel_path"], collection=coll["name"], file_id=row["id"])
 
     def fail(self, row, exc):
-        if isinstance(exc, TmpFull):          # waiting is not a failed try: same status, taken again by the next batch
+        new = self.reg.con.execute("SELECT sha256 FROM files WHERE id=?", (row["id"],)).fetchone()
+        if new and new["sha256"] != row["sha256"]:          # the reading found a newer version meanwhile, which waits already
+            return
+        if isinstance(exc, (TmpFull, output.LibraryAway)):          # waiting is not a failed try: same status, taken again by the next batch
             self.reg.update_id(row["id"], last_error=str(exc))
             return
         attempts = (row["attempts"] or 0) + 1
@@ -943,45 +1106,75 @@ class Worker:
         night = in_window(self.cfg["ocr_window"])
         if self.held is None:
             self.settle_libraries()
-        cols = {c["name"]: c for c in self.collections() if c["name"] not in self.held and not self.identity_mismatches(c)}
+        cols = {c["name"]: c for c in self.collections() if c["name"] not in self.held and not self.identity_mismatches(c)
+                and not self.library_away(c)}
         names = list(cols)
-        if not names:
-            return []
-        marks = ",".join("?" * len(names))
-        q = (f"SELECT * FROM files WHERE collection IN ({marks}) AND (status IN ('queued','queued_force')"
+        if self._turn in names:          # begin after the collection that came last
+            names = names[names.index(self._turn) + 1:] + names[:names.index(self._turn) + 1]
+        q = ("SELECT * FROM files WHERE collection=? AND (status IN ('queued','queued_force')"
              " OR (status='retry' AND next_try <= ?)" + (" OR status='deferred'" if night else "") + ")")
-        args = names + [now().isoformat(timespec="seconds")]
+        due = now().isoformat(timespec="seconds")
         if only_new:
             q += " AND output_origin IS NULL"
-        out, seen = [], set()
-        for order, target in (("updated ASC, id ASC", limit // 2), ("updated DESC, id DESC", limit)):
-            if len(out) >= target:
-                continue
-            cursor = self.reg.con.execute(q + " ORDER BY " + order, args)
-            while len(out) < target:
-                chunk = cursor.fetchmany(target - len(out))
-                if not chunk:
+
+        def ready(coll, order):
+            for r in self.reg.con.execute(q + " ORDER BY " + order, (coll["name"], due)):
+                if self.excluded(coll, r["rel_path"]):
+                    continue          # taken out of search at the next scan, never converted again
+                src = self.src_of(coll, r["rel_path"])[1]
+                if src is None or src.exists():
+                    yield r
+
+        # The collections take turns. Within each, the oldest and the newest waiting document take turns too.
+        lines = [(ready(cols[n], order), n) for order in ("updated ASC, id ASC", "updated DESC, id DESC") for n in names]
+        out = {}
+        while lines and len(out) < limit:
+            for line in list(lines):
+                row = next((r for r in line[0] if r["id"] not in out), None)
+                if row is None:
+                    lines.remove(line)
+                    continue
+                out[row["id"]] = row
+                if len(out) == limit:
                     break
-                for r in chunk:
-                    if r["id"] in seen:
-                        continue
-                    if self.excluded(cols[r["collection"]], r["rel_path"]):
-                        continue          # taken out of search at the next scan, never converted again
-                    src = self.src_of(cols[r["collection"]], r["rel_path"])[1]
-                    if src is None or src.exists():
-                        out.append(r)
-                        seen.add(r["id"])
-            cursor.close()
-        return out
+        for line in lines:
+            line[0].close()          # an open read would keep the register locked
+        return list(out.values())
 
     def pause_requested(self):
         return self.paused() or self.ctl.execute(
             "SELECT 1 FROM commands WHERE status='pending' AND command='pause' LIMIT 1").fetchone()
 
-    def process_batch(self, only_new=False):
-        rows = self.due_rows(only_new=only_new)
+    def hold_back(self):
+        """Start no further document: a pause, or a request or scan that is due as soon as the running ones are done."""
+        return self._ending or self.pause_requested() or (self.looping and not self.reading and (
+            self.command_waits() or time.time() >= self.reg.get_state("next_scan", 0)))
+
+    def process_batch(self, only_new=False, limit=40):
+        return self.drive(self.batch(self.due_rows(limit, only_new=only_new)))
+
+    @staticmethod
+    def drive(batch):
+        """Run a batch to its end and return how many documents it handled."""
+        while True:
+            try:
+                next(batch)
+            except StopIteration as end:
+                return end.value
+
+    def batch(self, rows, between=False):
+        """Convert these documents. between: give the control back (yield True) instead of waiting."""
         if not rows:
             return 0
+        if not between:
+            self.step("converting")
+        try:
+            return (yield from self._batch(rows, between))
+        finally:
+            self.current = self._claimed = None
+            self.running.clear()
+
+    def _batch(self, rows, between):
         night = in_window(self.cfg["ocr_window"])
         done = 0
         self._claimed = set()          # output names taken by documents planned in this batch
@@ -990,11 +1183,12 @@ class Worker:
             waiting = iter(rows)
             while True:
                 while len(futures) < int(self.cfg["workers"]):
-                    if self.pause_requested():
+                    if self.hold_back():
                         break
                     row = next(waiting, None)
                     if row is None:
                         break
+                    self._turn = row["collection"]
                     try:
                         coll, src, beside, lib, force = self.plan(row)
                         if self.source_changed(row, src):
@@ -1012,13 +1206,21 @@ class Worker:
                         except Exception as e:
                             self.fail(row, e)
                         done += 1
+                        self.changed += 1
                         continue
                     self.current = {"collection": row["collection"], "path": row["rel_path"]}    # what the dashboard shows during long OCR
+                    self.running[row["id"]] = {"id": row["id"], "collection": row["collection"], "path": row["rel_path"],
+                                               "since": iso(), "page": None, "pages": None}
+                    self.moved = iso()
                     futures[pool.submit(self.convert, row, src, night)] = (row, coll, src, beside, lib)
                 if not futures:
                     break
                 self.heartbeat()
-                finished, _ = cf.wait(futures, timeout=60, return_when=cf.FIRST_COMPLETED)
+                self.tell()
+                while not (finished := cf.wait(futures, timeout=0 if between else 3, return_when=cf.FIRST_COMPLETED)[0]):
+                    self.beat()          # page numbers, and a sign of life during long OCR jobs
+                    if between:
+                        yield True
                 for fut in finished:
                     row, coll, src, beside, lib = futures.pop(fut)
                     try:
@@ -1026,13 +1228,15 @@ class Worker:
                         self.finish(row, coll, src, beside, lib, result)
                     except Exception as e:      # noqa: BLE001 - every failure is recorded, never fatal
                         self.fail(row, e)
+                    self.running.pop(row["id"], None)
+                    self.moved = iso()
                     done += 1
+                    self.changed += 1
                 running = next(iter(futures.values()), None)
                 self.current = {"collection": running[0]["collection"], "path": running[0]["rel_path"]} if running else None
-                self.heartbeat()          # also every minute during long OCR jobs
-        self.current = None
-        self._claimed = None
-        self.heartbeat()
+                self.heartbeat()
+                if between:
+                    yield True
         return done
 
     # ------------------------------------------------------------ commands, reports, validation
@@ -1043,10 +1247,10 @@ class Worker:
         for coll in [*self.collections(), {"name": "_Support", "sources": []}]:
             lib = self.lib_of(coll)
             for root in library_places(self.cfg, self.reg, coll["name"]):
-                roots.setdefault(root, (root, "_Support"))
+                roots.setdefault(root, (root, {"name": "_Support"}))
             for source in coll["sources"]:
-                roots[self.shares / source["path"]] = (lib, coll["name"])
-        for root, (lib, collection) in roots.items():
+                roots[self.shares / source["path"]] = (lib, coll)
+        for root, (lib, coll) in roots.items():
             if root.is_symlink():
                 continue
             for folder, dirs, files in os.walk(root):
@@ -1060,10 +1264,10 @@ class Worker:
                         if path.is_symlink() or not path.is_file() or st.st_mtime >= time.time() - 86400:
                             continue
                         identity = [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns]
-                        if move and previous.get(str(path)) == identity:
-                            retire_file(lib, path, root, collection, "", "unfinished")
-                        else:
-                            found[str(path)] = identity
+                        found[str(path)] = identity          # stays known if it cannot be moved now
+                        if move and previous.get(str(path)) == identity and not self.library_away(coll):
+                            retire_file(lib, path, root, coll["name"], "", "unfinished")
+                            del found[str(path)]
                     except (OSError, UnsafePath) as e:
                         log.warning("Cannot check unfinished file %s: %s", path, e)
         self.reg.set_state("unfinished", found)
@@ -1076,9 +1280,11 @@ class Worker:
         self.reg.update_id(row["id"], status=state, attempts=0)
         return True
 
-    def handle_commands(self):
+    def handle_commands(self, only=None):
         rows = self.ctl.execute("SELECT * FROM commands WHERE status='pending' ORDER BY id").fetchall()
         for c in rows:
+            if only and c["command"] not in only:
+                continue
             args = json.loads(c["args"] or "{}")
             result = "ok"
             try:
@@ -1129,7 +1335,17 @@ class Worker:
                              (status, iso(), str(result)[:1000], c["id"]))
             self.ctl.commit()
 
+    def keep_users(self):
+        """Copy the user database to the settings folder when the web page or a command changed it."""
+        if setup_dir():
+            seen = self.ctl.execute("PRAGMA data_version").fetchone()[0]
+            if seen != getattr(self, "users_seen", None):
+                from .setup import keep_users
+                keep_users(self.state_dir)
+                self.users_seen = seen
+
     def heartbeat(self):
+        self.keep_users()
         if not self.reg.get_state("monitor_since"):
             self.reg.set_state("monitor_since", iso())
         self.reg.set_state("heartbeat", {
@@ -1150,7 +1366,9 @@ class Worker:
         findings to the register. Never changes a copy. Returns (summary, findings)."""
         checked, findings = 0, []
         counts = {}
+        self.step("Checking all copies")
         for r in self.reg.files():
+            self.pulse()
             if r["status"] not in DONE_STATES:
                 continue
             coll = self.coll(r["collection"])
@@ -1458,12 +1676,15 @@ class Worker:
         for w in warn:
             lines.append(f"- {w['collection']} / {w['rel_path']}: {', '.join(json.loads(w['warnings'] or '[]'))}")
         data = ("\n".join(lines) + "\n").encode("utf-8")
-        write_support(Path(self.cfg["library_root"]) / "_Reports" / f"{today} DocWeb report.md", data, self.cfg["library_root"])
+        if library_ready(self.cfg):
+            write_support(Path(self.cfg["library_root"]) / "_Reports" / f"{today} DocWeb report.md", data, self.cfg["library_root"])
         write_support(self.state_dir / "logs" / f"{today} DocWeb report.md", data, self.state_dir)
         self.reg.set_state("last_report", today)
 
     def refresh_catalogs(self):
+        self.step("Updating the lists")
         for c in self.collections():
+            self.pulse()
             if c.get("library", True) and c["name"] not in (self.held or ()):
                 write_catalog(self.cfg, self.reg, c)
 
@@ -1477,10 +1698,14 @@ class Worker:
                     self.record_scan(source, "Library unavailable")
                 continue
             try:
+                self._slice_due = time.monotonic() + self.READ_SLICE
                 self.scan(c)
+            except ScanStopped:
+                return False
             except Exception as e:      # noqa: BLE001
                 self.reg.event("scan_error", f"{c['name']}: {e}", "ERROR", c["name"])
                 log.exception("scan failed for %s", c["name"])
+        return True
 
     def run_once(self, only_new=False):
         self.replay_pending()
@@ -1498,7 +1723,22 @@ class Worker:
         self.reg.set_state("last_cycle", iso())
         return total
 
+    def read_all(self):
+        """scan_all for the loop: waiting documents are converted in between."""
+        # After each reading that a request ended, the next one gets longer before it can be ended too: 10 minutes, 20, 40
+        # and so on. So it is finished some time, however many requests come. Only changed collections do not wait.
+        self.reading, whole = True, True
+        self._stop_from = time.monotonic() + (300 * 2 ** self._stops if self._stops else 0)
+        try:
+            whole = self.scan_all()
+        finally:
+            self.reading = False
+        self._stops = min(self._stops + 1, 12) if whole is False else 0
+        self.reg.set_state("next_scan", 0 if whole is False else time.time() + 60 * int(self.cfg["scan_minutes"]))
+
     def loop(self):
+        self.looping = True
+        self.step("idle")          # what the last run was doing is over
         log.info("DocWeb %s worker started. Tools: %s", VERSION, self.tools)
         missing = ex.check_tools()
         if missing:
@@ -1514,32 +1754,32 @@ class Worker:
             try:
                 self.handle_commands()
                 self.heartbeat()
-                if not started and os.environ.get("FTC_ADDRESS"):
+                if not started and (os.environ.get("FTC_ADDRESS") or setup_dir()):
                     from .first_start import healthy
                     healthy()
                     started = True
                 if not self.paused():
                     nxt = self.reg.get_state("next_scan", 0)
                     if time.time() >= nxt:
-                        self.scan_all()
-                        self.reg.set_state("next_scan", time.time() + 60 * int(self.cfg["scan_minutes"]))
+                        self.read_all()
                     changed = 0
                     while not self.paused():
                         n = self.process_batch()
                         changed += n
                         self.handle_commands()
                         if time.time() >= self.reg.get_state("next_scan", 0) and not self.paused():
-                            self.scan_all()
-                            self.reg.set_state("next_scan", time.time() + 60 * int(self.cfg["scan_minutes"]))
+                            self.read_all()
                             continue
                         if n == 0:
                             break
-                    if changed:
+                    if changed or self.changed:
+                        self.changed = 0
                         self.refresh_catalogs()
                     self.reg.set_state("last_cycle", iso())
                 self.daily_report()
             except Exception:      # noqa: BLE001 - the loop must survive anything
                 log.exception("worker loop error")
+            self.step("idle")
             time.sleep(20)
 
 

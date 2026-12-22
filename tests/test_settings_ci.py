@@ -85,7 +85,7 @@ class SettingsTests(unittest.TestCase):
 
 class DeploymentTests(unittest.TestCase):
     def test_service_limits(self):
-        for filename in ("compose.yaml", "install.yaml"):
+        for filename in ("compose.yaml", "install-limited.yaml"):
             services = yaml.safe_load((ROOT / "deploy" / filename).read_text("utf-8"))["services"]
             for name, limit in (("worker", 1024), ("web", 256)):
                 service = services[name]
@@ -119,7 +119,7 @@ class DeploymentTests(unittest.TestCase):
 
 
 class StableChannelTests(unittest.TestCase):
-    """1.11.0: install.yaml follows the tag "stable", so TrueNAS can show Update available. The build moves it
+    """1.11.0: install-limited.yaml follows the tag "stable", so TrueNAS can show Update available. The build moves it
     only to the newest version."""
 
     def step(self):
@@ -130,6 +130,8 @@ class StableChannelTests(unittest.TestCase):
 
     def test_install_follows_stable(self):
         self.assertEqual(yaml.safe_load((ROOT / "deploy/install.yaml").read_text("utf-8"))["x-image"],
+                         "ghcr.io/OWNER/docweb:stable")
+        self.assertEqual(yaml.safe_load((ROOT / "deploy/install-limited.yaml").read_text("utf-8"))["x-image"],
                          "ghcr.io/OWNER/docweb:stable")
 
     @unittest.skipUnless(shutil.which("bash") and os.name == "posix", "needs bash")
@@ -159,12 +161,12 @@ class InstallFormReleaseTests(unittest.TestCase):
     def test_release_puts_the_text_into_the_form(self):
         run = next(s["run"] for s in self.workflow("release.yml")["jobs"]["release"]["steps"] if s.get("name") == "Publish release")
         command = next(line for line in run.splitlines() if line.startswith("python3 -c"))
-        self.assertIn("upload \"$GITHUB_REF_NAME\" install-form.html install.yaml", run)
+        self.assertIn("upload \"$GITHUB_REF_NAME\" install-form.html install.yaml install-limited.yaml", run)
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "deploy").mkdir()
             shutil.copy(ROOT / "deploy/install-form.html", Path(tmp, "deploy"))
-            text = (ROOT / "deploy/install.yaml").read_text("utf-8").replace("OWNER", "someone")
-            Path(tmp, "install.yaml").write_text(text, "utf-8")
+            text = (ROOT / "deploy/install-limited.yaml").read_text("utf-8").replace("ghcr.io/OWNER/", "ghcr.io/someone/")
+            Path(tmp, "install-limited.yaml").write_text(text, "utf-8")
             subprocess.run(["sh", "-c", command], cwd=tmp, check=True)
             page = Path(tmp, "install-form.html").read_text("utf-8")
         self.assertNotIn("__INSTALL_YAML__", page)
