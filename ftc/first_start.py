@@ -1,6 +1,6 @@
 """First start of an app installed from deploy/install.yaml: folders, settings and certificate are made here,
 so nobody has to type commands on the NAS. Also keeps a copy of settings and databases when the version changes.
-Runs only if FTC_ADDRESS is set. Files that exist are never overwritten."""
+Runs for install-limited.yaml (FTC_ADDRESS), and after the setup page of install.yaml (FTC_SETUP). Files that exist are never overwritten."""
 import datetime
 import hashlib
 import re
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from .common import VERSION, config_path, iso
+from .common import VERSION, config_path, iso, load_config, setup_dir
 
 
 def wanted(env=os.environ):
@@ -24,10 +24,13 @@ def wanted(env=os.environ):
 
 def prepare(env=os.environ):
     state = config_path().parent.parent
-    try:
-        address = str(ipaddress.IPv4Address(env["FTC_ADDRESS"].strip()))
-    except ValueError:
-        raise SystemExit(f"FTC_ADDRESS must be the address of the NAS, for example 192.168.1.50, not {env['FTC_ADDRESS']!r}") from None
+    managed = bool(setup_dir())          # the setup page has made settings, users and certificate
+    address = None
+    if not managed:
+        try:
+            address = str(ipaddress.IPv4Address(env["FTC_ADDRESS"].strip()))
+        except ValueError:
+            raise SystemExit(f"FTC_ADDRESS must be the address of the NAS, for example 192.168.1.50, not {env['FTC_ADDRESS']!r}") from None
     for name, mode in (("config", 0o750), ("register", 0o750), ("logs", 0o750), ("control", 0o700), ("certs", 0o700)):
         (state / name).mkdir(parents=True, exist_ok=True)
         try:
@@ -40,6 +43,36 @@ def prepare(env=os.environ):
         write(config_path(), yaml.safe_dump(settings, sort_keys=False, allow_unicode=True))
         print("Settings made:", config_path())
     crt, key = state / "certs/docweb.crt", state / "certs/docweb.key"
+    name = address
+    if managed:                          # used only when a person moved the old pair away
+        name = load_config()["smb_host"]
+    make_certificate(crt, key, f"IP:{name}" if is_ip(name) else f"DNS:{name}")
+    check = subprocess.run(["openssl", "x509", "-in", str(crt), "-noout", "-ext", "subjectAltName",
+                            "-checkend", str(30 * 86400)], capture_output=True, text=True)
+    warnings = []
+    if address and address not in re.findall(r"IP Address:([0-9.]+)", check.stdout):
+        warnings.append(f"Certificate does not cover {address}.")
+    if check.returncode:
+        warnings.append("Certificate expires within 30 days, has expired or cannot be read.")
+    if warnings:
+        warnings.append("Keep both files and follow INSTALL A4 to renew the certificate.")
+        print("WARNING:", *warnings, flush=True)
+    write(config_path().with_name("certificate-warning.txt"), " ".join(warnings))
+    if managed:
+        from .setup import keep_users
+        keep_users(state)                # so that the copy below holds the users of now
+    keep_copy(state)
+
+
+def is_ip(name):
+    try:
+        return bool(ipaddress.IPv4Address(name))
+    except ValueError:
+        return False
+
+
+def make_certificate(crt, key, name):
+    """A certificate that DocWeb signs itself, only if there is none. name: IP:<address> or DNS:<name>."""
     if crt.exists() and not key.exists():
         raise SystemExit("Certificate has no key. Keep the certificate and follow INSTALL A4.")
     if not (crt.exists() and key.exists()):
@@ -48,31 +81,21 @@ def prepare(env=os.environ):
                 os.replace(p, p.with_name(f"{p.name}.{datetime.datetime.now():%Y%m%d-%H%M%S}.old"))
         new = [Path(str(p) + ".new") for p in (crt, key)]
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:3072", "-sha256", "-days", "825", "-nodes", "-keyout", str(new[1]),
-                        "-out", str(new[0]), "-subj", "/CN=docweb.local", "-addext", f"subjectAltName=IP:{address}"],
+                        "-out", str(new[0]), "-subj", "/CN=docweb.local", "-addext", f"subjectAltName={name}"],
                        check=True, capture_output=True)
         new[1].chmod(0o600)
         os.replace(new[1], key)
         os.replace(new[0], crt)
         print("Certificate made:", crt)
-    check = subprocess.run(["openssl", "x509", "-in", str(crt), "-noout", "-ext", "subjectAltName",
-                            "-checkend", str(30 * 86400)], capture_output=True, text=True)
-    warnings = []
-    if address not in re.findall(r"IP Address:([0-9.]+)", check.stdout):
-        warnings.append(f"Certificate does not cover {address}.")
-    if check.returncode:
-        warnings.append("Certificate expires within 30 days, has expired or cannot be read.")
-    if warnings:
-        warnings.append("Keep both files and follow INSTALL A4 to renew the certificate.")
-        print("WARNING:", *warnings, flush=True)
-    write(config_path().with_name("certificate-warning.txt"), " ".join(warnings))
-    keep_copy(state)
 
 
-def write(path, text):
+def write(path, text, mode=None):
     tmp = path.with_name(path.name + ".new")
     tmp.unlink(missing_ok=True)          # left over from a cut off start. Never write through a link
     tmp.write_text(text, "utf-8")
-    os.replace(tmp, path)
+    if mode:
+        tmp.chmod(mode)
+    os.replace(tmp, path)                # last, so an error always means that nothing changed
 
 
 def keep_copy(state):
@@ -180,6 +203,8 @@ def restore_offline(name, version):
                 con.execute("DELETE FROM commands WHERE status='pending'")
         finally:
             con.close()
+    if control.exists():
+        control.with_name("restored").touch()      # with the setup page, the live user database is elsewhere (setup.start)
     print(f"Restoring {folder}. Keeping current databases in {work}", flush=True)
     for part in ("register", "control"):
         if (state / part).exists():

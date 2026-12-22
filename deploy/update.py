@@ -61,7 +61,10 @@ def run(*cmd, check=True, show=False):
 
 
 def number(version):
-    return tuple(int(x) for x in re.findall(r"\d+", version))
+    """Sorts versions. A test version such as 1.13.0-rc1 comes before 1.13.0."""
+    release, _, test = version.partition("-")
+    parts = lambda text: [int(x) for x in re.findall(r"\d+", text)]
+    return (*parts(release), *([-1, *parts(test)] if test else [0]))
 
 
 def inventory(folder, version):
@@ -324,7 +327,7 @@ def check_package(root):
     wrong = sorted(k for k in want.keys() | have.keys() if want.get(k) != have.get(k))
     if wrong:
         raise Stop(f"The package is damaged or was changed: {', '.join(wrong[:5])}. Send it again.")
-    version = re.search(r'^VERSION = "([\d.]+)"', (root / "ftc/common.py").read_text("utf-8"), re.M)[1]
+    version = re.search(r'^VERSION = "([\w.-]+)"', (root / "ftc/common.py").read_text("utf-8"), re.M)[1]
     return version, hashlib.sha256(listing.read_bytes()).hexdigest()
 
 

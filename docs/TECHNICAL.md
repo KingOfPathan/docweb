@@ -1,6 +1,6 @@
 # DocWeb technical document
 
-For DocWeb 1.12.0. Readers: administrators, security reviewers and developers.
+For DocWeb 1.13.0-rc2. Readers: administrators, security reviewers and developers.
 
 To install, read [INSTALL.md](INSTALL.md). To learn the program step by step, read [WALKTHROUGH.md](WALKTHROUGH.md). For the daily commands, read [GUIDE.md](GUIDE.md).
 
@@ -75,7 +75,15 @@ Four promises decide the design:
 | Part | Process | Network | Writes to |
 |---|---|---|---|
 | `docweb-worker` | `python3 -m ftc worker` | none (`network_mode: none`) | Text copies beside the originals, Text Library, register, logs, settings file |
-| `docweb-web` | `python3 -m ftc.web` | one TCP port | only `control/` (users, sessions, requests, audit trail) |
+| `docweb-web` | `python3 -m ftc.web` | one TCP port | `setup` or, for limited access, `control/` (users, sessions, requests, audit trail) |
+
+**Before you install**
+
+DocWeb gets access to `/mnt`, so technically to every pool and folder on this NAS, whatever the share permissions say. It needs this so that you can choose folders by clicking and never edit this file. It reads documents only in folders you choose, and writes only text copies and its own files. The part that writes has no network. The data of other apps under `/mnt/.ix-apps` is hidden from it, but app data in ordinary folders is not. If that is too much, use `install-limited.yaml`.
+
+In the normal installation `/mnt` appears at `/host` with `rslave` propagation for the worker. The web mount is read-only. A tmpfs masks `/host/.ix-apps`. HTTPS listens on every NAS address on port 8095. Both services use `FTC_SETUP=/setup`. The shared Docker volume holds `place.json` and the live user database. The worker copies that database to `<DocWeb folder>/control/control.db`. Delete removes the volume. After reinstall, enter the log code and choose **Use these settings** to recover the saved accounts, collections and certificate. All users sign in again.
+
+Stop DocWeb before locking or exporting any pool it uses. TrueNAS may leave it running. If you see **Waiting for the settings folder**, unlock or import the pool and check the path. DocWeb waits without creating replacement settings. If the Text Library or its hidden `.docweb-library` marker is missing, writes wait. Bring back the original library with its marker before restarting.
 
 Both run from one image. They never talk to each other directly. When an administrator presses a button, the web part stores a request in `control.db`. The worker looks there about every 20 seconds, does the work and stores the result.
 
@@ -326,7 +334,7 @@ Limits: 300 MB for a file (`max_file_mb`), 500 MB for the unpacked content of an
 | `TextLibrary/README-for-AI.md` | Explains the library to AI tools | Yes |
 | `TextLibrary/_Retired/<date>/` | Copies of deleted documents | **No** |
 | `TextLibrary/_Reports/` | Daily reports | No |
-| `<DocWeb folder>/config/` | `ftc.yaml` with dated backups, `compose.yaml` | By running setup again |
+| `<DocWeb folder>/config/` | `ftc.yaml` with dated backups, plus `compose.yaml` for source builds | Restore from backup |
 | `<DocWeb folder>/register/register.db` | One row per document, events, state | Mostly. History is lost |
 | `<DocWeb folder>/register/search/*.db` | One search index per collection | Yes |
 | `<DocWeb folder>/control/control.db` | Users, sessions, requests, audit trail | **No** |
@@ -379,8 +387,8 @@ source_sha256: "4643871413c4..."
 source_size_bytes: 1204
 source_modified: "2026-12-17T02:11:39+00:00"
 processed_at: "2026-12-17T02:12:03+00:00"
-processor: "ftc 1.12.0"
-extraction: "pdftotext; pdftotext 22.12.0, tesseract 5.3.0, pandoc 2.17.1"
+processor: "ftc 1.13.0-rc2"
+extraction: "pdftotext, pdftotext 22.12.0, tesseract 5.3.0, pandoc 2.17.1"
 page_count: 2
 ocr_pages: []
 languages: [eng]
@@ -460,7 +468,10 @@ Readers see connections only to documents they may open.
 
 | Address | Who | Content |
 |---|---|---|
-| `/login` | everyone | Sign in |
+| `/setup/code` | before setup | Check the latest web log code. Ten wrong codes block attempts for five minutes |
+| `/setup` | setup cookie | Choose folders and create the administrator or reuse existing settings. After setup this leads to sign in |
+| `/setup/folders` | setup cookie | List pools and folders under `/mnt`, excluding links, hidden folders and app directories |
+| `/login` | everyone after setup | Sign in |
 | `/` | users | Search, collections, new documents, own history |
 | `/search` | users | Results |
 | `/documents` | users | Browse by collection and folder, with filters |
@@ -511,7 +522,7 @@ Current Edge, Chrome, Firefox and Safari. The layout adapts to phones and tablet
 
 ### 9.2 What is not protected
 
-- **Both containers run as root**, with most rights removed. The worker can read and write everything in the mounted folders. The install form offers two ways. The whole folder of the shares is convenient, because folders are then chosen in the web page. A document that takes over the worker could then damage everything in it, and a person who takes over the web page could read everything in it. A list of single folders limits both. Take regular snapshots in both cases. A folder mounted with `:ro` cannot be written by anyone in the container. Its collection then needs "Write a text copy next to each original" switched off.
+- **Both containers run as root**, with most rights removed. The worker can read and write everything in the mounted folders. The normal installation therefore exposes every pool to a compromised worker. The optional limited install form offers two ways to reduce access. The whole folder of the shares is convenient, because folders are then chosen in the web page. A document that takes over the worker could then damage everything in it, and a person who takes over the web page could read everything in it. A list of single folders limits both. Take regular snapshots in both cases. A folder mounted with `:ro` cannot be written by anyone in the container. Its collection then needs "Write a text copy next to each original" switched off.
 - **The Text Library and the copies beside the originals are plain files.** Whoever can open the share can read them. The rights of the Text Library share, and of every folder you chose for second copies, are your most important setting.
 - **Copies beside originals** inherit what your file system gives new files in that folder. Check the rights of one new copy in a sensitive folder after installation.
 - **Data on the disk is not encrypted** by DocWeb. Use an encrypted dataset or disk.
@@ -558,7 +569,7 @@ In `config/ftc.yaml`. Restart the worker after a change. "Preset" is the value i
 
 Each entry of `collections` has `name`, `path` or `paths`, `beside`, `library`, `library_at` and `exclude`. See [GUIDE.md](GUIDE.md), section 2.
 
-Environment variables: `FTC_CONFIG` (place of the settings file), `FTC_PORT` (8095), `FTC_TLS_CERT`, `FTC_TLS_KEY`, `TZ`. With `FTC_ADDRESS` the worker makes folders, settings and certificate at the first start (`ftc/first_start.py`), from `FTC_ADDRESS`, `FTC_COMPANY`, `FTC_SHARES` and `TZ`, and never overwrites them later. The web page then waits for them and never starts without HTTPS. `deploy/install.yaml` uses this.
+Environment variables: `FTC_CONFIG` (place of the settings file), `FTC_PORT` (8095), `FTC_TLS_CERT`, `FTC_TLS_KEY`, `TZ`. With `FTC_ADDRESS` the worker makes folders, settings and certificate at the first start (`ftc/first_start.py`), from `FTC_ADDRESS`, `FTC_COMPANY`, `FTC_SHARES` and `TZ`, and never overwrites them later. The web page then waits for them and never starts without HTTPS. `deploy/install-limited.yaml` uses this. Normal setup records the chosen locations instead of relying on the container defaults in the table.
 
 ## 11. Speed and sizing
 
@@ -634,8 +645,8 @@ All promises, pages and commands are the same on every platform.
 **Without Python on the machine**, build the image first and run the setup inside it. Replace `/mnt/user` by the folder that holds both your shares and the future DocWeb folder. It must be the same path on both sides:
 
 ```sh
-docker build -t docweb:1.12.0 .
-docker run --rm -it -v "$PWD":/package:ro -v /mnt/user:/mnt/user docweb:1.12.0 python3 /package/deploy/setup.py
+docker build -t docweb:1.13.0-rc2 .
+docker run --rm -it -v "$PWD":/package:ro -v /mnt/user:/mnt/user docweb:1.13.0-rc2 python3 /package/deploy/setup.py
 ```
 
 ### 12.4 Linux server with Docker
@@ -648,7 +659,7 @@ docker compose -f /srv/docweb/config/compose.yaml up -d
 
 - **A file share from another server** (SMB or NFS) can be mounted on the host and then used as a folder. Mount it before Docker starts. If it drops out, DocWeb sees an empty or missing folder and stops without harm. Scans over the network are slower. With NFS, `root_squash` takes away the rights that the containers need.
 - **SELinux** (Fedora, RHEL and relatives) can block the folders. Add `label=disable` to the list `security_opt` in `compose.yaml`. Do not use `:Z` on shared document folders, because it changes their labels.
-- **Firewall:** Docker opens published ports past `ufw`. DocWeb listens only on the address you gave in the setup.
+- **Firewall:** Docker opens published ports past `ufw`. The source installation binds the configured address. Normal `install.yaml` publishes on all addresses.
 
 ### 12.5 Linux without containers
 
@@ -775,11 +786,13 @@ Docker Desktop, with the folders allowed under its file sharing settings. Paths 
 
 A snapshot of the file system is a safe copy of the databases. If you copy files one by one, stop both containers first.
 
+For normal setup also preserve the live `setup` volume. Restoring the saved user database requires a fresh volume and **Use these settings**. Keep the original volume backup until verified.
+
 **Restore** only after confirming both services have stopped. For an update backup use the named recovery procedure in [INSTALL A4](INSTALL.md). Keep the current set separately. Clear all sessions and pending commands after any control database restore, including a snapshot recovery. Review user rights before reopening access. Then run `python3 -m ftc check-db` and **Check all copies**.
 
 **Start with an empty register:** possible at any time. Existing DocWeb copies are written again, copies made by people are recognised and kept. The time for all OCR is needed again.
 
-**YAML updates** follow [INSTALL A4](INSTALL.md). The web service waits for the worker version. The worker records pending, complete and healthy steps in `config/updates.jsonl` and resumes an interrupted attempt using `config/upgrade.json`. Both installation methods write `inventory.json` last with the previous version, file names, sizes, SHA256 hashes and completion flag. The host updater stops and checks both containers before backup and again before automatic recovery.
+**YAML updates** keep the existing YAML. Before going back, check image support for `FTC_SETUP` and database compatibility. For recovery follow [INSTALL A4](INSTALL.md). The web service waits for the worker version. The worker records pending, complete and healthy steps in `config/updates.jsonl` and resumes an interrupted attempt using `config/upgrade.json`. Both installation methods write `inventory.json` last with the previous version, file names, sizes, SHA256 hashes and completion flag. The host updater stops and checks both containers before backup and again before automatic recovery.
 
 **The certificate** that DocWeb or step 3 made is valid for 825 days. To get a new one, remove both files in `certs/` and restart the app (via YAML), or run the command of step 3 again.
 
@@ -815,7 +828,7 @@ A snapshot of the file system is a safe copy of the databases. If you copy files
 `https://<address>:8095/healthz` gives JSON without a sign in:
 
 ```json
-{"status": "ok", "heartbeat_age_s": 12, "last_cycle_age_s": 340, "paused": false, "version": "1.12.0"}
+{"status": "ok", "heartbeat_age_s": 12, "last_cycle_age_s": 340, "paused": false, "version": "1.13.0-rc2"}
 ```
 
 | `status` | HTTP | Meaning |
@@ -900,7 +913,7 @@ The log is `<DocWeb folder>/logs/ftc-YYYY-MM.log`. `docker logs docweb-worker` s
 python3 -m unittest -v tests/test_regression.py
 ```
 
-225 tests, including two comparisons skipped unless the earlier package is supplied. All test documents are generated. The tests cover scanning, moving, retirement, all protections, extraction, OCR with turned, crooked and shaded pages, pictures in Office files, search, web access rights, damaged input, time and space limits and the setup script. `tests/test_settings_ci.py` checks the settings rules, the Compose limits, the automatic test runs, the tag `stable` and the release of the install form. `tests/test_whole_pool.py` checks access to a whole folder of shares and datasets that disappear. `tests/test_install_form.py` checks the text the install form writes, with Node if it is there.
+227 tests, including two comparisons skipped unless the earlier package is supplied. `tests/test_setup_page.py` checks the setup page over HTTPS with a real worker and web page, a lost Docker volume and a locked pool. The automatic test run also installs the unedited `install.yaml` with Docker. All test documents are generated. The tests cover scanning, moving, retirement, all protections, extraction, OCR with turned, crooked and shaded pages, pictures in Office files, search, web access rights, damaged input, time and space limits and the setup script. `tests/test_settings_ci.py` checks the settings rules, the Compose limits, the automatic test runs, the tag `stable` and the release of the install form. `tests/test_whole_pool.py` checks access to a whole folder of shares and datasets that disappear. `tests/test_install_form.py` checks the text the install form writes, with Node if it is there.
 
 Rules for changes: every fix comes with a test that fails without it. The tables, the copy mark, the short names of collections and the meaning of stored paths change only with a migration. No new dependencies from outside Debian. No inline scripts or styles, because the page policy blocks them.
 

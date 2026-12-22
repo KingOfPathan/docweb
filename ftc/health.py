@@ -3,6 +3,7 @@ import datetime
 import sqlite3
 from pathlib import Path
 
+from .common import setup_dir
 from .register import Register
 
 
@@ -56,7 +57,7 @@ def worker_health(cfg):
 
 def check_databases(cfg):
     state = Path(cfg["state_dir"])
-    dbs = [state / "register" / "register.db", state / "control" / "control.db"]
+    dbs = [state / "register" / "register.db", (setup_dir() or state) / "control" / "control.db"]
     dbs += sorted((state / "register" / "search").glob("*.db"))
     out = {}
     for db in dbs:

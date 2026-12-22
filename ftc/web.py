@@ -26,7 +26,7 @@ from pathlib import Path
 from .common import UnsafeFile, open_regular, regular_bytes
 from .common import (ASCII_DIGITS, HARAKAT_RE, OUT_SUFFIX, SKIP_DIRS, SKIP_FILE_PREFIXES, SUPPORTED, UNSUPPORTED, VERSION,
                      clean_path,
-                     collection_for_yaml, config_errors, config_path, contained, is_text, iso, load_config,
+                     collection_for_yaml, config_errors, config_path, contained, is_text, iso, load_config, read_place, setup_dir,
                      library_clash, library_places, normalise_for_search, on_mount, own_ids, inside_own, is_own, smb_path,
                      source_for_rel, validate_collections, stop_cleanly)
 from .health import overdue, worker_health
@@ -379,6 +379,7 @@ class App:
 
 
 APP = None
+GATE = None            # answers everything until DocWeb is set up and its worker runs (ftc/setup.py)
 SETUP_CODE = None      # set while there is no user. Shown only in the log
 ADMIN_ONLY = {"/admin", "/reports", "/report", "/folders", "/folders/add", "/folders/place"}     # these cover every collection
 
@@ -532,14 +533,14 @@ class Handler(BaseHTTPRequestHandler):
         own = [x.strip() for x in s["collections"].split(",")]
         return [n for n in names if n in own]
 
-    def page(self, s, title, body, status=200, lead="", actions="", live=False, query="", notice="", above="", hero="", mark_=""):
+    def page(self, s, title, body, status=200, lead="", actions="", live=False, query="", notice="", above="", hero="", mark_="", headers=None):
         v = f"?v={VERSION}"
         head = (f"<!doctype html><html lang='en'><head><meta charset='utf-8'><title>{E(title)} - {APP_NAME}</title>"
                 "<meta name='viewport' content='width=device-width, initial-scale=1'>"
                 f"<link rel='icon' href='/static/favicon.ico{v}' sizes='16x16 24x24 32x32 48x48 64x64'><link rel='stylesheet' href='/static/app.css{v}'>"
                 f"<script src='/static/app.js{v}' defer></script></head>")
         if s is None:
-            return self.send(f"{head}<body class='gate'><main>{body}</main></body></html>", status)
+            return self.send(f"{head}<body class='gate'><main>{body}</main></body></html>", status, headers=headers)
         names = self.allowed(s)
         bad = APP.register().con.execute(
             f"SELECT COUNT(*) FROM files WHERE collection IN ({','.join('?' * len(names))})"
@@ -590,7 +591,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
-        APP.reload()
+        gate = GATE
+        if gate and not url.path.startswith("/static/") and url.path != "/favicon.ico":
+            try:
+                return gate.get(self, url, q)
+            except (ConnectionError, TimeoutError):
+                self.close_connection = True
+                return
+        if not gate:
+            APP.reload()
         if url.path == "/healthz":
             h = worker_health(APP.cfg)
             return self.send(json.dumps(h), 200 if h["status"] in ("ok", "paused") else 503, "application/json")
@@ -640,6 +649,8 @@ class Handler(BaseHTTPRequestHandler):
     def post(self):
         url = urllib.parse.urlparse(self.path)
         f = self.form()
+        if gate := GATE:
+            return gate.post(self, url, f)
         APP.reload()
         if url.path == "/login":
             return self.login(f)
@@ -1505,7 +1516,7 @@ class Handler(BaseHTTPRequestHandler):
             message = (
                 f"<p class='note warn' role='alert'><b><code>{E(smb_path(APP.cfg, at))}</code> was not found.</b> Check the spelling, or "
                 "look for it in the list. If the folder is a new dataset, restart the app in TrueNAS once, then it appears here.</p>"
-            ) if os.path.ismount(shares) else (
+            ) if on_mount(shares, shares) else (
                 f"<div class='note warn' role='alert'><p><b>DocWeb has no access to <code>{E(smb_path(APP.cfg, at))}</code>.</b> "
                 "Check the spelling first. If it is right, the folder is not shared with the app yet: DocWeb sees only folders that "
                 "were approved for it.</p><p>Send these two lines to whoever manages the NAS. They go under "
@@ -1594,7 +1605,7 @@ class Handler(BaseHTTPRequestHandler):
         why = overlap(cols, at)
         if why:
             return f"{top}<p class='note warn'>{E(why[2])}</p></aside>"
-        if not (n["docs"] or n["unsupported"] or n["copies"]) and n["complete"] and os.path.ismount(APP.cfg["shares_root"]):
+        if not (n["docs"] or n["unsupported"] or n["copies"]) and n["complete"] and on_mount(APP.cfg["shares_root"], APP.cfg["shares_root"]):
             top += "<p class='note warn'>No documents were found here. If this is a new dataset, restart the app in TrueNAS once.</p>"
         if inside_own(base, APP.cfg["shares_root"], own_ids(APP.cfg)):
             return f"{top}<p class='note warn'>{OWN_FOLDER}</p></aside>"
@@ -1758,12 +1769,15 @@ def first_run():
     return bool(SETUP_CODE) and not APP.control().execute("SELECT 1 FROM users LIMIT 1").fetchone()
 
 
-def wait_for_worker(seconds=180):
+def wait_for_worker(seconds=180.0):
     """An app installed from install.yaml gets settings and certificate from the worker. Never start without them."""
     from .first_start import wanted
     end = time.monotonic() + seconds
     while True:
         lacks = [str(p) for p in wanted() if not p.exists()]
+        if setup_dir():                    # opening a missing user database would make an empty one, and that would replace the saved users
+            lacks += [str(p) for p in [setup_dir() / "control/control.db"] if not p.exists()]
+            lacks += ["restored users"] if (config_path().parent.parent / "control/restored").exists() else []
         if not lacks:
             try:
                 db = config_path().parent.parent / "register/register.db"
@@ -1795,17 +1809,65 @@ def tls_files(env=os.environ):
     return cert, key
 
 
-def serve(host="0.0.0.0", port=8095):
-    global APP, SETUP_CODE, TLS
-    if os.environ.get("FTC_ADDRESS"):
-        wait_for_worker()
-    APP = App()
-    con = APP.control()
+def open_app():
+    """Settings and worker are there: from now on the real pages answer."""
+    global APP, SETUP_CODE
+    app = App()
+    con = app.control()
     if not con.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
         code = secrets.token_hex(6)
         SETUP_CODE = f"{code[:4]}-{code[4:8]}-{code[8:]}"
         print(f"No users yet. Open the web page and make the first administrator with this code: {SETUP_CODE}", flush=True)
-    files = tls_files()
+    con.close()
+    APP = app
+
+
+def open_gate(ctx):
+    """In the background: wait until the setup page was filled in and the worker runs with the settings."""
+    global GATE
+    from .setup import use_timezone
+    try:
+        while not (read_place() and config_path().is_file()):
+            time.sleep(0.5)
+        wait_for_worker(float("inf"))
+        use_timezone()
+        certs = config_path().parent.parent / "certs"
+        ctx.load_cert_chain(certs / "docweb.crt", certs / "docweb.key")
+        open_app()
+        GATE = None
+        print("DocWeb is ready.", flush=True)
+    except BaseException as e:      # noqa: BLE001 - a page that waits for ever helps nobody, Docker starts it again
+        print(f"DocWeb could not start: {e}", flush=True)
+        os._exit(1)
+
+
+def setup_certs(seconds=180):
+    """The certificate the worker makes at its first start, before anything is set up."""
+    files = [setup_dir() / "certs" / n for n in ("docweb.crt", "docweb.key")]
+    end = time.monotonic() + seconds
+    while not all(p.is_file() for p in files):
+        if time.monotonic() > end:
+            raise SystemExit("The worker made no certificate. Look at the log of docweb-worker.")
+        time.sleep(0.5)
+    return files
+
+
+def serve(host="0.0.0.0", port=8095):
+    global GATE, TLS
+    if setup_dir():
+        from .setup import Gate, stay_read_only, writable_mounts
+        if writable_mounts():              # never answer like this. Docker starts it again, normally that is enough
+            time.sleep(5)
+            raise SystemExit(f"The web page may only read the pools, but can write to {', '.join(sorted(writable_mounts().values()))}."
+                             " DocWeb starts it again. If this stays, restart the app. It needs TrueNAS 24.10 or newer.")
+        threading.Thread(target=stay_read_only, daemon=True).start()
+        files = setup_certs()
+        GATE = Gate(icon, hash_password)
+    else:
+        if os.environ.get("FTC_ADDRESS"):
+            wait_for_worker()
+        open_app()
+        files = tls_files()
     httpd = Server((host, port), Handler)
     scheme = "http"
     if files:
@@ -1817,6 +1879,8 @@ def serve(host="0.0.0.0", port=8095):
         # the handshake happens in the thread of each connection, so one that stays silent does not stop the others
         httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
         scheme, TLS = "https", True
+    if GATE:
+        threading.Thread(target=open_gate, args=(ctx,), daemon=True).start()
     print(f"DocWeb {VERSION} on {scheme}://{host}:{port}", flush=True)
     httpd.serve_forever()
 

@@ -28,6 +28,7 @@ jobs:
           echo "IMAGE=ghcr.io/$REPO:$VERSION" >> "$GITHUB_ENV"
           grep -qx "VERSION = \"$VERSION\"" ftc/common.py
           grep -q "docweb:stable$" deploy/install.yaml
+          grep -q "docweb:stable$" deploy/install-limited.yaml
           sha256sum -c MANIFEST.sha256 --quiet
       - name: Never replace a published version
         id: published
@@ -62,12 +63,17 @@ jobs:
       - name: Publish release
         run: |
           set -eu
-          sed "s#ghcr.io/OWNER/docweb:#ghcr.io/$REPO:#" deploy/install.yaml > install.yaml
-          python3 -c "import sys; form, text = (open(f, encoding='utf-8').read() for f in sys.argv[1:]); assert form.count('__INSTALL_YAML__') == 1; open('install-form.html', 'w', encoding='utf-8').write(form.replace('__INSTALL_YAML__', text))" deploy/install-form.html install.yaml
+          case "$VERSION" in *-*) tag=$VERSION;; *) tag=stable;; esac      # a test version installs itself, stable never moves to it
+          for name in install install-limited
+          do
+            sed "s#ghcr.io/OWNER/docweb:stable#ghcr.io/$REPO:$tag#" "deploy/$name.yaml" > "$name.yaml"
+            grep -q "ghcr.io/$REPO:$tag$" "$name.yaml"
+          done
+          python3 -c "import sys; form, text = (open(f, encoding='utf-8').read() for f in sys.argv[1:]); assert form.count('__INSTALL_YAML__') == 1; open('install-form.html', 'w', encoding='utf-8').write(form.replace('__INSTALL_YAML__', text))" deploy/install-form.html install-limited.yaml
           docker run --rm "$IMAGE" cat /opt/ftc/PACKAGES.txt > packages.txt
           # the release exists already if the tag was made on the Releases page
-          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" $(case "$VERSION" in *-*) echo --prerelease;; esac) --title "DocWeb $VERSION" --notes "Changes: see CHANGELOG.md. To install, download install-form.html, open it with a double click and follow docs/INSTALL.md."
-          gh release upload "$GITHUB_REF_NAME" install-form.html install.yaml packages.txt --clobber
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" $(case "$VERSION" in *-*) echo --prerelease;; esac) --title "DocWeb $VERSION" --notes "Changes: see CHANGELOG.md. To install, read docs/INSTALL.md and paste install.yaml unchanged for access to all pools. For limited access open install-form.html."
+          gh release upload "$GITHUB_REF_NAME" install-form.html install.yaml install-limited.yaml packages.txt --clobber
       - name: Move stable to the newest version
         # TrueNAS compares the image behind "stable" with the one it runs and then shows "Update available".
         # An older version built again later never moves it back.

@@ -17,11 +17,11 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import extract as ex
+from . import extract as ex, output
 from .common import open_regular, regular_bytes
 from .common import (OUT_SUFFIX, SKIP_DIRS, SKIP_FILE_PREFIXES, SUPPORTED, UNSUPPORTED, VERSION,
                      config_errors, contained, exists_exact, expected_share_rel, in_window, is_text, iso,
-                     library_places, library_root, load_config, log,
+                     LIBRARY_MARK, host_root, library_places, library_ready, library_root, load_config, log, setup_dir,
                      inside_own, is_own, now, on_mount, own_ids, rel_for_share_rel, save_config, sha256_bytes, sha256_file, smb_path,
                      source_for_rel, validate_collections)
 from .output import support_owned, write_support
@@ -45,6 +45,7 @@ class Worker:
     _tmp_reserved = {}
     def __init__(self, cfg=None):
         self.cfg = cfg or load_config()
+        output.LIBRARY = Path(self.cfg["library_root"]) if setup_dir() else None
         self.state_dir = Path(self.cfg["state_dir"])
         self.reg = Register(self.state_dir)
         self.ctl = control_db(self.state_dir)
@@ -100,12 +101,19 @@ class Worker:
         """Folder the library copies of a collection are in now. The setting library_at is a wish until they were moved."""
         return library_places(self.cfg, self.reg, coll["name"])[0]
 
+    def library_away(self, coll):
+        """A pool can be locked at any time, also between two scans or during a long conversion.
+        A collection without library copies needs the library too: replaced and edited copies go to its _Retired."""
+        return bool(self.place_problem(self.reg.get_state(f"library_at:{coll['name']}") or "", coll["name"]))
+
     # ------------------------------------------------------------ place of the library copies
 
     def place_problem(self, at, name=None):
         """Why library copies of a collection cannot be written to this folder of the shares, or None. "" is the Text Library."""
         if not at:
-            return None
+            return None if library_ready(self.cfg) else (
+                f"the Text Library was not found: {self.cfg['library_root'].replace(str(host_root()), '/mnt', 1)}. Is its pool unlocked? If its hidden file"
+                f" {LIBRARY_MARK} was deleted, make an empty file with this name")
         inner, base, name = name or "", self.shares / at, smb_path(self.cfg, at)
         if not base.is_dir():
             return f"the folder for the text copies was not found: {name}. Bring it back. If its copies are gone for good, make an empty folder with this name"
@@ -132,14 +140,14 @@ class Worker:
                 if c["library_at"] != have or moving:
                     problem = self.move_library(c, [have] + moving, c["library_at"])
                 else:
-                    problem = self.place_problem(have, name) if c["library"] else None
+                    problem = self.place_problem(have, name)
             except Exception as e:      # noqa: BLE001 - one collection must not stop the others
                 log.exception("text copies of %s", name)
                 problem = f"moving the text copies stopped: {e}. It is tried again at the next scan"
             if problem:
                 # copies that were not touched yet stay in use where they are
                 now_at = self.reg.get_state(f"library_at:{name}") or ""
-                stuck = self.reg.get_state(f"library_moving:{name}") or (c["library"] and self.place_problem(now_at, name))
+                stuck = self.reg.get_state(f"library_moving:{name}") or self.place_problem(now_at, name)
                 if stuck:
                     held.add(name)
                     problem += ". Nothing in this collection is converted until then"
@@ -850,7 +858,7 @@ class Worker:
                 log.exception("Could not restore index for %s", r["id"])
 
     def finish(self, row, coll, src, beside, lib, result):
-        if self.source_changed(row, src):
+        if self.source_changed(row, src) or self.library_away(coll):      # stays in the queue
             return
         status = "success_with_warnings" if result["warnings"] else "success"
         data = render(self.cfg, coll, row["share_rel"], src, row["sha256"], row["size"], row["mtime"],
@@ -915,7 +923,7 @@ class Worker:
         self.reg.event("kept_existing", row["rel_path"], collection=coll["name"], file_id=row["id"])
 
     def fail(self, row, exc):
-        if isinstance(exc, TmpFull):          # waiting is not a failed try: same status, taken again by the next batch
+        if isinstance(exc, (TmpFull, output.LibraryAway)):          # waiting is not a failed try: same status, taken again by the next batch
             self.reg.update_id(row["id"], last_error=str(exc))
             return
         attempts = (row["attempts"] or 0) + 1
@@ -943,7 +951,8 @@ class Worker:
         night = in_window(self.cfg["ocr_window"])
         if self.held is None:
             self.settle_libraries()
-        cols = {c["name"]: c for c in self.collections() if c["name"] not in self.held and not self.identity_mismatches(c)}
+        cols = {c["name"]: c for c in self.collections() if c["name"] not in self.held and not self.identity_mismatches(c)
+                and not self.library_away(c)}
         names = list(cols)
         if not names:
             return []
@@ -1043,10 +1052,10 @@ class Worker:
         for coll in [*self.collections(), {"name": "_Support", "sources": []}]:
             lib = self.lib_of(coll)
             for root in library_places(self.cfg, self.reg, coll["name"]):
-                roots.setdefault(root, (root, "_Support"))
+                roots.setdefault(root, (root, {"name": "_Support"}))
             for source in coll["sources"]:
-                roots[self.shares / source["path"]] = (lib, coll["name"])
-        for root, (lib, collection) in roots.items():
+                roots[self.shares / source["path"]] = (lib, coll)
+        for root, (lib, coll) in roots.items():
             if root.is_symlink():
                 continue
             for folder, dirs, files in os.walk(root):
@@ -1060,10 +1069,10 @@ class Worker:
                         if path.is_symlink() or not path.is_file() or st.st_mtime >= time.time() - 86400:
                             continue
                         identity = [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns]
-                        if move and previous.get(str(path)) == identity:
-                            retire_file(lib, path, root, collection, "", "unfinished")
-                        else:
-                            found[str(path)] = identity
+                        found[str(path)] = identity          # stays known if it cannot be moved now
+                        if move and previous.get(str(path)) == identity and not self.library_away(coll):
+                            retire_file(lib, path, root, coll["name"], "", "unfinished")
+                            del found[str(path)]
                     except (OSError, UnsafePath) as e:
                         log.warning("Cannot check unfinished file %s: %s", path, e)
         self.reg.set_state("unfinished", found)
@@ -1129,7 +1138,17 @@ class Worker:
                              (status, iso(), str(result)[:1000], c["id"]))
             self.ctl.commit()
 
+    def keep_users(self):
+        """Copy the user database to the settings folder when the web page or a command changed it."""
+        if setup_dir():
+            seen = self.ctl.execute("PRAGMA data_version").fetchone()[0]
+            if seen != getattr(self, "users_seen", None):
+                from .setup import keep_users
+                keep_users(self.state_dir)
+                self.users_seen = seen
+
     def heartbeat(self):
+        self.keep_users()
         if not self.reg.get_state("monitor_since"):
             self.reg.set_state("monitor_since", iso())
         self.reg.set_state("heartbeat", {
@@ -1458,7 +1477,8 @@ class Worker:
         for w in warn:
             lines.append(f"- {w['collection']} / {w['rel_path']}: {', '.join(json.loads(w['warnings'] or '[]'))}")
         data = ("\n".join(lines) + "\n").encode("utf-8")
-        write_support(Path(self.cfg["library_root"]) / "_Reports" / f"{today} DocWeb report.md", data, self.cfg["library_root"])
+        if library_ready(self.cfg):
+            write_support(Path(self.cfg["library_root"]) / "_Reports" / f"{today} DocWeb report.md", data, self.cfg["library_root"])
         write_support(self.state_dir / "logs" / f"{today} DocWeb report.md", data, self.state_dir)
         self.reg.set_state("last_report", today)
 
@@ -1514,7 +1534,7 @@ class Worker:
             try:
                 self.handle_commands()
                 self.heartbeat()
-                if not started and os.environ.get("FTC_ADDRESS"):
+                if not started and (os.environ.get("FTC_ADDRESS") or setup_dir()):
                     from .first_start import healthy
                     healthy()
                     started = True

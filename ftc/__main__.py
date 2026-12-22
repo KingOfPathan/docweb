@@ -26,7 +26,7 @@ import os
 import sys
 import sqlite3
 
-from .common import load_config, setup_logging, stop_cleanly
+from .common import config_path, load_config, read_place, setup_dir, setup_logging, stop_cleanly
 from .register import Register, SearchIndex, control_db, make_snippet
 
 
@@ -41,7 +41,17 @@ def main(argv=None):
     p.add_argument("--role", default="viewer", choices=("admin", "viewer"))
     p.add_argument("--collections")
     a = p.parse_args(argv)
-    if a.command == "worker" and os.environ.get("FTC_ADDRESS"):
+    if setup_dir() and a.command == "worker":
+        stop_cleanly()
+        from .setup import start
+        start()
+    elif setup_dir() and not read_place():
+        print("DocWeb is not set up yet. Open its web page.")
+        return 0 if a.command == "health" else 1
+    elif setup_dir() and not config_path().is_file():
+        print(f"The settings folder {read_place()} is not there. Is its pool unlocked?")
+        return 1
+    if a.command == "worker" and (os.environ.get("FTC_ADDRESS") or setup_dir()):
         from .first_start import prepare
         prepare()
     cfg = load_config()
