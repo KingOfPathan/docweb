@@ -12,7 +12,8 @@ Offline converter for a TrueNAS NAS: writes `<name> - Full Text.md` beside each 
 - Updates change only the version in the `image:` lines. `install.yaml` uses `docweb:stable`, which the release build moves to the newest version as its last step, never backwards. A release that needs other Compose changes must say so in the changelog. Every release needs its own version number and a fresh `MANIFEST.sha256`, because `deploy/update.py` refuses a package with changed or unlisted files:
   `find . -type f ! -name MANIFEST.sha256 ! -path '*__pycache__*' ! -path './.git/*' | sort | sed 's#^\./##' | xargs -d '\n' sha256sum > MANIFEST.sha256`
 - Uninstalling must never touch documents, copies or settings: `compose.yaml` mounts only NAS folders, no Docker volumes. Never install anything on the host, only into the image.
-- `deploy/install.yaml` and `deploy/compose.yaml` describe the same app. A test compares them. Publishing: `docs/PUBLISH.md`, only with an explicit yes of the owner.
+- `deploy/install.yaml` and `deploy/compose.yaml` describe the same app. A test compares them. The first mounts the whole folder of the shares, the second one folder. `deploy/install-form.html` fills in `install.yaml`, so a new placeholder there needs a change in its `build()`. Publishing: `docs/PUBLISH.md`, only with an explicit yes of the owner.
+- With the whole pool at `/shares`, DocWeb's own folders are seen among the documents. Every new way to choose or walk a folder goes through `is_own` or `inside_own`. Files that vanish together with a mounted dataset are held, never retired (`mounts:<source>` in the register state).
 - Never give the web or worker container access to Docker or TrueNAS, also not for updates.
 - Writing style in docs and messages: no semicolons (except list item ends), no em dashes.
 

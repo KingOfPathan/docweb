@@ -27,7 +27,7 @@ from .common import UnsafeFile, open_regular, regular_bytes
 from .common import (ASCII_DIGITS, HARAKAT_RE, OUT_SUFFIX, SKIP_DIRS, SKIP_FILE_PREFIXES, SUPPORTED, UNSUPPORTED, VERSION,
                      clean_path,
                      collection_for_yaml, config_errors, config_path, contained, is_text, iso, load_config,
-                     library_clash, library_places, normalise_for_search, on_mount, smb_path,
+                     library_clash, library_places, normalise_for_search, on_mount, own_ids, inside_own, is_own, smb_path,
                      source_for_rel, validate_collections, stop_cleanly)
 from .health import overdue, worker_health
 from .output import pages_from_markdown
@@ -272,7 +272,10 @@ def to_share_rel(raw):
         p = p[2:].partition("/")[2]
     elif p.startswith(host_root):
         p = p[len(host_root):]
-    return real_case(clean_path(p))
+    rel = real_case(clean_path(p))
+    if any(x in SKIP_DIRS or x.startswith(".") for x in rel.split("/")):
+        raise ValueError("Hidden folders, snapshots, recycle bins and the folders that DocWeb makes cannot be chosen.")
+    return rel
 
 
 def real_case(rel):
@@ -313,14 +316,19 @@ def overlap(cols, rel):
     return None
 
 
+OWN_FOLDER = "This folder belongs to DocWeb itself and cannot be converted."
+SYSTEM_DIRS = {"ix-applications", "ix-apps", "lost+found"}      # of TrueNAS, not shown when a whole pool is shared
+
+
 def survey(base, seconds=2.0):
     """Quick count of what a folder holds, so a wrong choice is visible before it is made.
     ponytail: stops after a time limit and says so. Count in the worker if exact numbers are ever needed."""
     end = time.monotonic() + seconds
     out = {"docs": 0, "unsupported": 0, "copies": 0, "complete": True}
+    own = own_ids(APP.cfg)
     for dirpath, dirs, files in os.walk(base):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")
-                   and not os.path.islink(os.path.join(dirpath, d))]
+                   and not os.path.islink(os.path.join(dirpath, d)) and not is_own(os.path.join(dirpath, d), own)]
         for fn in files:
             ext = os.path.splitext(fn)[1].lower()
             if fn.startswith(SKIP_FILE_PREFIXES) or fn.startswith("."):
@@ -1495,6 +1503,9 @@ class Handler(BaseHTTPRequestHandler):
         if at and (not contained(shares / at, shares) or not (shares / at).is_dir()):
             worker_line, web_line = mount_lines(at)
             message = (
+                f"<p class='note warn' role='alert'><b><code>{E(smb_path(APP.cfg, at))}</code> was not found.</b> Check the spelling, or "
+                "look for it in the list. If the folder is a new dataset, restart the app in TrueNAS once, then it appears here.</p>"
+            ) if os.path.ismount(shares) else (
                 f"<div class='note warn' role='alert'><p><b>DocWeb has no access to <code>{E(smb_path(APP.cfg, at))}</code>.</b> "
                 "Check the spelling first. If it is right, the folder is not shared with the app yet: DocWeb sees only folders that "
                 "were approved for it.</p><p>Send these two lines to whoever manages the NAS. They go under "
@@ -1510,7 +1521,8 @@ class Handler(BaseHTTPRequestHandler):
                                and not d.name.startswith(".")), key=str.casefold)
         except OSError:
             message = "<p class='note bad' role='alert'>This folder cannot be read.</p>"
-        rows = []
+        rows, own = [], own_ids(APP.cfg)
+        subs = [d for d in subs if d not in SYSTEM_DIRS and not is_own(base / d, own)]
         for d in subs:
             rel = f"{at}/{d}" if at else d
             o = overlap(cols, rel)
@@ -1542,6 +1554,8 @@ class Handler(BaseHTTPRequestHandler):
             return f"The app has no access to this folder: {at}"
         if APP.cfg.get("require_mounts", True) and not on_mount(base, APP.cfg["shares_root"]):
             return "Only a folder further inside is shared with the app. Open it on the left."
+        if inside_own(base / coll["name"], APP.cfg["shares_root"], own_ids(APP.cfg)):
+            return "This folder belongs to DocWeb itself. Choose another one, or Back to the Text Library."
         why = library_clash(dict(coll, library_at=at), cols)
         return why and why[0].upper() + why[1:] + "."
 
@@ -1580,6 +1594,10 @@ class Handler(BaseHTTPRequestHandler):
         why = overlap(cols, at)
         if why:
             return f"{top}<p class='note warn'>{E(why[2])}</p></aside>"
+        if not (n["docs"] or n["unsupported"] or n["copies"]) and n["complete"] and os.path.ismount(APP.cfg["shares_root"]):
+            top += "<p class='note warn'>No documents were found here. If this is a new dataset, restart the app in TrueNAS once.</p>"
+        if inside_own(base, APP.cfg["shares_root"], own_ids(APP.cfg)):
+            return f"{top}<p class='note warn'>{OWN_FOLDER}</p></aside>"
         if APP.cfg.get("require_mounts", True) and not on_mount(base, APP.cfg["shares_root"]):
             return f"{top}<p class='note warn'>Only a folder further inside is shared with the app. Open it on the left.</p></aside>"
         opts = "".join(f"<option value='{E(c['name'])}'{' selected' if c['name'] == into else ''}>{E(c['name'])}</option>"
@@ -1593,6 +1611,7 @@ class Handler(BaseHTTPRequestHandler):
                 f"{check('library', 'Write a second text copy', True)}"
                 f"<label>Place for the second copy<input name='library_at' placeholder='{E(smb_path(APP.cfg, 'Share/Folder'))}'></label>"
                 "<p class='hint'>Paste a folder path, or leave it empty for the Text Library. You can change it later.</p></div>"
+                "<p class='hint'>Readers who may open all collections can open the documents of this folder too.</p>"
                 "<button class='primary'>Add this folder</button></form></aside>")
 
     def collections_post(self, s, f):
@@ -1632,6 +1651,8 @@ class Handler(BaseHTTPRequestHandler):
             target = Path(APP.cfg["shares_root"]) / path
             if not target.is_dir() or not contained(target, APP.cfg["shares_root"]):
                 return refuse(f"The app has no access to this folder: {path}")
+            if inside_own(target, APP.cfg["shares_root"], own_ids(APP.cfg)):
+                return refuse(OWN_FOLDER)
             why = overlap(current, path)
             if why:
                 return refuse(why[2])

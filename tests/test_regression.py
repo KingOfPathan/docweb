@@ -2249,7 +2249,7 @@ class T25InstallFromYaml(Env):
             self.assertEqual({k: y["environment"].pop(k) for k in ("FTC_ADDRESS", "FTC_COMPANY", "FTC_SHARES")},
                              {"FTC_ADDRESS": "NAS-ADDRESS", "FTC_COMPANY": "Your Company", "FTC_SHARES": "/mnt/POOL"})
             x.pop("image"), x.pop("pull_policy")
-            same = json.loads(json.dumps(x).replace("192.168.1.50", "NAS-ADDRESS").replace("/mnt/tank", "/mnt/POOL").replace("Documents", "MY-FOLDER"))
+            same = json.loads(json.dumps(x).replace("192.168.1.50", "NAS-ADDRESS").replace("/mnt/tank", "/mnt/POOL").replace("/Documents", ""))      # one folder there, the whole pool here
             self.assertEqual(y, same, name)
         self.assertEqual(b["x-portals"][0]["host"], "NAS-ADDRESS")
 

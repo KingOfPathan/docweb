@@ -70,6 +70,7 @@ def prepare(env=os.environ):
 
 def write(path, text):
     tmp = path.with_name(path.name + ".new")
+    tmp.unlink(missing_ok=True)          # left over from a cut off start. Never write through a link
     tmp.write_text(text, "utf-8")
     os.replace(tmp, path)
 

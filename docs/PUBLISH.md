@@ -24,8 +24,8 @@ Do this before the first upload. Private or public, write as if everyone will re
 
 ## 2. What you upload
 
-- Only what is **inside** the folder of one release, for example `docweb-1.11.1`. Never older versions, PDF files, settings, logs, screenshots or documents.
-- Upload the files exactly as they are in the release. Never upload the `install.yaml` you filled in. It holds the address and the folders of your NAS.
+- Only what is **inside** the folder of one release, for example `docweb-1.12.0`. Never older versions, PDF files, settings, logs, screenshots or documents.
+- Upload the files exactly as they are in the release. Never upload the `install.yaml` you filled in or the text the install form made. It holds the address and the folders of your NAS.
 - A test looks in every file for e-mail addresses, office network addresses, folders of persons, keys and hidden data in pictures. It cannot know names. Search the folder for your own name, your company and its short form before every upload.
 
 Something wrong was uploaded? Deleting the file is not enough, because the history keeps it. Delete the whole repository and the package, and start again. Change every password or key that was in it. What was public may have been copied already.
@@ -35,10 +35,10 @@ Something wrong was uploaded? Deleting the file is not enough, because the histo
 1. Press **+**, **New repository**. Name `docweb-test`, **Private**, without README and licence, because the folder has both. **Create repository**.
 2. **uploading an existing file**. Drag everything **inside** the release folder into the page, also the folder `.github`. **Commit changes**.
 3. Check that `.github/workflows/release.yml` and `MANIFEST.sha256` are in the list of files. Without them nothing is built.
-4. **Releases**, **Create a new release**. Under **Choose a tag** type `v1.11.1` and press **Create new tag**. Title `DocWeb 1.11.1`. **Publish release**. In a private repository only you see it.
+4. **Releases**, **Create a new release**. Under **Choose a tag** type `v1.12.0` and press **Create new tag**. Title `DocWeb 1.12.0`. **Publish release**. In a private repository only you see it.
 5. **Actions** shows the build. It takes some minutes: building the image, all tests inside it, publishing. If a step fails, nothing is published and the step says why.
 6. On your profile open **Packages**, **docweb-test**. It must say **Private**. Leave it so.
-7. The release now has the file `install.yaml` with your address of the image in it.
+7. The release now has the files `install-form.html` and `install.yaml` with your address of the image in them.
 
 Builds of a private repository use the free allowance of your account. Storing images is free [at present](https://docs.github.com/en/billing/concepts/product-billing/github-packages).
 
@@ -55,7 +55,8 @@ Builds of a private repository use the free allowance of your account. Storing i
 3. On your profile open **Packages**, **docweb**, **Package settings**, **Change visibility**, **Public**. A public image [cannot be made private again](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility).
 4. In the repository open **Settings**, **Advanced Security** (**Code security** in some accounts) and switch on **Private vulnerability reporting**. Only public repositories have it. Without it the button named in `SECURITY.md` is missing.
 5. On your NAS change `docweb-test` to `docweb` in the line `x-image`, so it reads `ghcr.io/NAME/docweb:stable`. Settings and users stay. A public image needs no sign in, and TrueNAS finds new versions by itself.
-6. Delete the token on GitHub and the sign in on TrueNAS. Delete the repository `docweb-test` and its package when you no longer need them.
+6. For the install form as a web page open **Settings**, **Pages** and choose **GitHub Actions** under **Source**. The page shows the form of the newest release and is renewed after every complete build. A private repository has no page. Change the address of the page in `README.md` and `docs/INSTALL.md` to your own.
+7. Delete the token on GitHub and the sign in on TrueNAS. Delete the repository `docweb-test` and its package when you no longer need them.
 
 ## Every later version
 
@@ -63,7 +64,7 @@ Every version needs its own number. A version that was published is never replac
 
 1. Upload the files of the new release folder over the old ones, and delete files that are no longer in it.
 2. Make a release with the new tag.
-3. When the build has passed, it moves the tag `stable` to the new version. NAS that use `stable` then show **Update available**. A version with a letter part, such as `v1.12.0-rc1`, never moves `stable`, so you can try it first by its number.
+3. When the build has passed, it moves the tag `stable` to the new version. NAS that use `stable` then show **Update available**. A version with a letter part, such as `v1.13.0-rc1`, never moves `stable`, so you can try it first by its number.
 
 ## What the build checks
 

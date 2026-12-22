@@ -150,6 +150,33 @@ class StableChannelTests(unittest.TestCase):
                 self.assertEqual("push ghcr.io/someone/docweb:stable" in pushed, moved)
 
 
+class InstallFormReleaseTests(unittest.TestCase):
+    """1.12.0: the install form is attached to a release and shown as a web page only after the release was built."""
+
+    def workflow(self, name):
+        return yaml.load((ROOT / ".github/workflows" / name).read_text("utf-8"), Loader=yaml.BaseLoader)
+
+    def test_release_puts_the_text_into_the_form(self):
+        run = next(s["run"] for s in self.workflow("release.yml")["jobs"]["release"]["steps"] if s.get("name") == "Publish release")
+        command = next(line for line in run.splitlines() if line.startswith("python3 -c"))
+        self.assertIn("upload \"$GITHUB_REF_NAME\" install-form.html install.yaml", run)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "deploy").mkdir()
+            shutil.copy(ROOT / "deploy/install-form.html", Path(tmp, "deploy"))
+            text = (ROOT / "deploy/install.yaml").read_text("utf-8").replace("OWNER", "someone")
+            Path(tmp, "install.yaml").write_text(text, "utf-8")
+            subprocess.run(["sh", "-c", command], cwd=tmp, check=True)
+            page = Path(tmp, "install-form.html").read_text("utf-8")
+        self.assertNotIn("__INSTALL_YAML__", page)
+        self.assertNotIn("</script", text.lower())
+        self.assertIn(text, page)
+
+    def test_page_waits_for_a_complete_release_and_stays_off_when_private(self):
+        job = self.workflow("pages.yml")["jobs"]["page"]
+        self.assertIn("workflow_run.conclusion == 'success'", job["if"])
+        self.assertIn("!github.event.repository.private", job["if"])
+
+
 class LineEndingTests(unittest.TestCase):
     """1.11.0: a file saved with Windows line endings stopped the release build, because grep on Linux did not
     match the line end. Every text file of the package ends its lines with LF only."""

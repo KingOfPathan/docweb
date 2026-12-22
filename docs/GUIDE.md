@@ -6,7 +6,7 @@ Two containers run from the same image.
 
 | Container | Network | Mounts | Job |
 |---|---|---|---|
-| `docweb-worker` | **none** | Approved folders read-write (or read-only for library-only collections), TextLibrary read-write, `<DocWeb folder>` read-write | Scans, converts, writes both copies, keeps register and search indexes. |
+| `docweb-worker` | **none** | The whole folder that holds the shares or the listed folders read-write (or read-only for library-only collections), TextLibrary read-write, `<DocWeb folder>` read-write | Scans, converts, writes both copies, keeps register and search indexes. |
 | `docweb-web` | Your network, port 8095 | Same folders, TextLibrary, register and config **read-only**. Only `control/` writable. | Status, search, admin commands queued for the worker. |
 
 Both use a read-only container file system, `no-new-privileges`, and drop every Linux capability except the few they need (section 6).
@@ -67,10 +67,14 @@ collections:
 - **Same name twice:** entries with the same name are merged into one collection with several folders. The web page says so when you add a folder under an existing name.
 - **Changing the folder list** of a collection that already has documents (one folder to several, or removing a folder) stops that collection, with an alert, until `migrate-register` is run. Adding another folder to a collection that already has several needs nothing.
 
-Adding a folder later:
+If a dataset is locked or not mounted, **Admin** shows the problem. DocWeb holds missing files and retires nothing from that dataset. It must have read the folder completely once before, with the dataset there. Unlock or mount it and restart the app.
 
-1. **Mount it** in the app Compose file, for both containers, as `/shares/<Share>/<same folders>`, the web container with `:ro`. For a library-only collection (`beside: false`) the worker mount can also be `:ro`. Use that for your most confidential folders, because then the system itself stops any writing. Update the app (INSTALL.md, later changes). The Folders page writes both lines when you paste the path of a folder that is not mounted.
-2. **Add it** on the web page (Folders, Add a folder). Open the folder, or paste its path from Windows Explorer, check the number of documents, choose a new or existing collection and press Add this folder. Conversion starts by itself. To look first, press Pause before adding, run `audit`, then Resume. Editing `ftc.yaml` still works.
+### Adding a folder later
+
+Only DocWeb administrators choose folders. Only chosen folders are converted. DocWeb can open everything you give it whatever the share permissions say. Never give it all of `/mnt`. If your apps have a pool of their own, leave that pool out.
+
+1. With **Everything in that folder**, a new folder needs no change in TrueNAS. Restart the app once for a new dataset. With **Only the folders I list here**, a folder outside the listed paths needs two lines. Paste its path under **Folders** to get them. Add one line per container in the Compose file and update the app (see A3 in [INSTALL.md](INSTALL.md)). Use `/shares/<Share>/<same folders>` and end the web line with `:ro`. For a library-only collection (`beside: false`), the worker line can also end with `:ro` to prevent writes.
+2. Open **Folders**, then **Add a folder**. Open the folder, or paste its path from Windows Explorer, check the number of documents, choose a new or existing collection and press **Add this folder**. Conversion starts by itself. To look first, press Pause before adding, run `audit`, then Resume. Editing `ftc.yaml` still works.
 
 Name rules: up to 100 characters, no `/ \ < > : " | ? *`, not starting with `_` or `.`, not a reserved name. Paths are relative to the shares, without `..`. Refused entries are shown on the System page and in the log. A folder inside another configured folder is processed once, by the first.
 
@@ -78,8 +82,8 @@ Name rules: up to 100 characters, no `/ \ < > : " | ? *`, not starting with `_` 
 
 DocWeb writes up to two copies of each text: one beside the original, and one in the Text Library. The second can go to another folder, chosen for each collection.
 
-1. The folder must exist and be in the Compose file like a document folder: a line without `:ro` for the worker and a line with `:ro` for the web page. If it is missing, the page shows both lines.
-2. On the web page open **Folders**, then **Change the place** at the collection. Open the folder or paste its path, and press **Keep the copies here**. For a new collection, the form of **Add a folder** has a field for it.
+1. Create the folder first. If DocWeb already has access, check that the worker can write there. Otherwise add both lines shown by the page. Use `:ro` only for the web page.
+2. On the web page open **Folders**, then **Change the place** at the collection. Open the folder or paste its path, and press **Keep the copies here**. For a new collection, the form of **Add a folder** has a field called **Place for the second copy**.
 3. After the next check DocWeb moves its copies to `<folder>/<collection>/<subfolders>/`. Nothing is converted again. **Back to the Text Library** undoes it.
 
 - **Who can read it:** everyone who can open that folder on the NAS can read the full text of every document in the collection. Check the rights of the folder first. DocWeb does not change them.

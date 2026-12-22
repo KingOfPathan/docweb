@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.12.0 (22 Dec 2026)
+
+- The [install form](https://kingofpathan.github.io/docweb/) makes the text to paste into TrueNAS. The same page works offline as `install-form.html`. Answers stay in the browser. You can still edit `install.yaml` by hand.
+- Give DocWeb the folder that holds the shares once, or list individual folders to limit access. The worker can read and write the whole folder. The web page can read it. Share permissions do not limit this access. Never give DocWeb all of `/mnt`. If your apps have a pool of their own, leave that pool out.
+- Only administrators choose folders under **Folders**, **Add a folder**. Only chosen folders are converted. With the whole folder, new folders need no change in TrueNAS. New datasets need one app restart.
+- **Admin** shows locked or unmounted datasets. DocWeb holds missing files and retires nothing from those datasets. Unlock or mount them and restart the app.
+- This protection also works with single folders. Before, up to 10 text copies of a locked dataset inside a chosen folder could be moved to `_Retired`. The documents themselves were never touched. DocWeb learns the datasets at its first complete scan, so update while all of them are unlocked.
+- The settings folder, the Text Library, `_Retired`, snapshots and hidden folders cannot be chosen, also not by pasting their path.
+- Existing installations need no change to the Compose file. The register format is unchanged.
+
 ## 1.11.1 (21 Dec 2026)
 
 Installing 1.11.0 stopped on newer Docker Compose, as in TrueNAS 25.10.9, with `can't set distinct values on 'pids_limit' and 'deploy.resources.limits.pids'`. The limit on the number of processes is now also written under `deploy`, with the same value: 1024 for the worker, 256 for the web page. All other limits and protections stay as they were. The automatic tests now check both Compose files with Docker Compose itself.

@@ -61,11 +61,15 @@ Press **Add the first folder**.
 
 1. **Left:** open the folder. Or paste its path from Windows Explorer and press **Open**.
 2. **Right:** look at the number under the path. "6 to convert" tells you if this is the folder you meant.
-3. **Name** the collection.
+3. Fill in **Name of the new collection**.
 4. Choose where the copies go. The second copy goes to the Text Library, or to a folder whose path you paste.
 5. Press **Add this folder**.
 
-If the folder is not in the list, the machine has not given it to DocWeb yet. The page then shows two lines for `compose.yaml`. Add them, update the app, and come back.
+Only administrators choose folders under **Folders**, **Add a folder**. Only those folders are converted. With **Everything in that folder**, DocWeb can open everything there whatever the share permissions say. A new folder needs no change in TrueNAS. Restart the app once for a new dataset.
+
+With **Only the folders I list here**, paste the path of a folder outside the list. DocWeb shows two lines. In TrueNAS open **Apps**, **docweb**, **Edit**. Add one line for each container. See A3 in [INSTALL.md](INSTALL.md). Save and come back.
+
+Check **Admin** if a folder disappears. If a dataset is locked or not mounted, DocWeb holds the missing files. Nothing from it is retired. Unlock or mount it and restart the app.
 
 ### B4. Watch it work
 

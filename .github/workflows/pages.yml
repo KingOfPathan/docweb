@@ -1,0 +1,37 @@
+# Shows the install form of the newest release as a web page. Runs after a release was built completely, so the page never
+# offers a text for an image that is not there yet. A private repository has no page.
+name: Install page
+on:                     # versions for tests such as v1.13.0-rc1 do not change the page
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+concurrency: pages
+permissions:
+  contents: read
+jobs:
+  page:
+    if: ${{ !github.event.repository.private && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && !contains(github.event.workflow_run.head_branch, '-'))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Take the form of the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern install-form.html --dir site
+          mv site/install-form.html site/index.html
+          grep -q "image ghcr.io/" site/index.html
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

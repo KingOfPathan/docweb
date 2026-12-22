@@ -22,7 +22,7 @@ from .common import open_regular, regular_bytes
 from .common import (OUT_SUFFIX, SKIP_DIRS, SKIP_FILE_PREFIXES, SUPPORTED, UNSUPPORTED, VERSION,
                      config_errors, contained, exists_exact, expected_share_rel, in_window, is_text, iso,
                      library_places, library_root, load_config, log,
-                     now, on_mount, rel_for_share_rel, save_config, sha256_bytes, sha256_file, smb_path,
+                     inside_own, is_own, now, on_mount, own_ids, rel_for_share_rel, save_config, sha256_bytes, sha256_file, smb_path,
                      source_for_rel, validate_collections)
 from .output import support_owned, write_support
 from .output import (UnsafePath, atomic_write, is_ftc_file, location_issues, output_name,
@@ -102,17 +102,19 @@ class Worker:
 
     # ------------------------------------------------------------ place of the library copies
 
-    def place_problem(self, at):
-        """Why library copies cannot be written to this folder of the shares, or None. "" is the Text Library."""
+    def place_problem(self, at, name=None):
+        """Why library copies of a collection cannot be written to this folder of the shares, or None. "" is the Text Library."""
         if not at:
             return None
-        base, name = self.shares / at, smb_path(self.cfg, at)
+        inner, base, name = name or "", self.shares / at, smb_path(self.cfg, at)
         if not base.is_dir():
             return f"the folder for the text copies was not found: {name}. Bring it back. If its copies are gone for good, make an empty folder with this name"
         if not contained(base, self.shares):
             return f"the folder for the text copies leads outside the shares (symbolic link?): {name}"
         if self.cfg.get("require_mounts", True) and not on_mount(base, self.shares):
             return f"the folder for the text copies is not on a mounted share or folder: {name}"
+        if inside_own(base / inner, self.shares, own_ids(self.cfg)):
+            return f"the folder for the text copies belongs to DocWeb itself: {name}"
         if not os.access(base, os.W_OK):
             return f"DocWeb may only read the folder for the text copies: {name}. Its worker line must not end in :ro"
         return None
@@ -130,14 +132,14 @@ class Worker:
                 if c["library_at"] != have or moving:
                     problem = self.move_library(c, [have] + moving, c["library_at"])
                 else:
-                    problem = self.place_problem(have) if c["library"] else None
+                    problem = self.place_problem(have, name) if c["library"] else None
             except Exception as e:      # noqa: BLE001 - one collection must not stop the others
                 log.exception("text copies of %s", name)
                 problem = f"moving the text copies stopped: {e}. It is tried again at the next scan"
             if problem:
                 # copies that were not touched yet stay in use where they are
                 now_at = self.reg.get_state(f"library_at:{name}") or ""
-                stuck = self.reg.get_state(f"library_moving:{name}") or (c["library"] and self.place_problem(now_at))
+                stuck = self.reg.get_state(f"library_moving:{name}") or (c["library"] and self.place_problem(now_at, name))
                 if stuck:
                     held.add(name)
                     problem += ". Nothing in this collection is converted until then"
@@ -155,7 +157,7 @@ class Worker:
         Copies in _Retired and files the register does not know stay."""
         name = coll["name"]
         for at in dict.fromkeys([want, *places]):
-            problem = self.place_problem(at)
+            problem = self.place_problem(at, name)
             if problem:
                 return problem
         new = library_root(self.cfg, want)
@@ -224,6 +226,8 @@ class Worker:
             return f"folder resolves outside the shares (symbolic link?): {base}"
         if self.cfg.get("require_mounts", True) and not on_mount(base, self.shares):
             return f"folder is not on a mounted share or folder: {base}"
+        if inside_own(base, self.shares, own_ids(self.cfg)):
+            return f"folder belongs to DocWeb itself: {base}"
         try:
             with os.scandir(base) as it:
                 empty = next(it, None) is None
@@ -254,10 +258,12 @@ class Worker:
         name = rel.rsplit("/", 1)[-1]
         return any(fnmatch.fnmatch(name, p) or fnmatch.fnmatch(rel, p) for p in coll.get("exclude") or [])
 
-    def walk(self, coll, sources=None, errors=None, unnamed=None):
+    def walk(self, coll, sources=None, errors=None, unnamed=None, mounts=None):
         """Yield (full path, register path, extension, source) for every candidate file.
         Folders that cannot be read are reported through errors[label], so the scan of that source
-        is known to be incomplete (FTC-F30). Names that are not valid text go to unnamed (FTC-F38)."""
+        is known to be incomplete (FTC-F30). Names that are not valid text go to unnamed (FTC-F38).
+        Mounted folders (datasets) on the way to a source or inside it are added to mounts[label]."""
+        own = own_ids(self.cfg)
         for s_ in (sources if sources is not None else coll["sources"]):
             base = self.shares / s_["path"]
 
@@ -265,6 +271,9 @@ class Worker:
                 if errors is not None:
                     errors.setdefault(label, []).append(str(e))
 
+            if mounts is not None:
+                mounts[s_["label"]] = [p.relative_to(self.shares).as_posix() for p in (base, *base.parents)
+                                       if self.shares in p.parents and os.path.ismount(p)]
             for dirpath, dirnames, filenames in os.walk(base, onerror=onerror):   # does not follow symlinks
                 if errors is not None:
                     self.pulse()
@@ -272,7 +281,10 @@ class Worker:
                 if bad and unnamed is not None:
                     unnamed += [os.path.join(dirpath, n).encode("utf-8", "replace").decode() for n in bad]
                 dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".") and d not in bad
-                               and not os.path.islink(os.path.join(dirpath, d))]
+                               and not os.path.islink(os.path.join(dirpath, d)) and not is_own(os.path.join(dirpath, d), own)]
+                if mounts is not None:
+                    mounts[s_["label"]] += [(Path(dirpath) / d).relative_to(self.shares).as_posix() for d in dirnames
+                                            if os.path.ismount(os.path.join(dirpath, d))]
                 for fn in filenames:
                     if errors is not None:
                         self.pulse()
@@ -356,9 +368,9 @@ class Worker:
             return
         settle = self.cfg["settle_seconds"]
         max_bytes = self.cfg["max_file_mb"] * 1024 * 1024
-        seen, new_files, walk_errors, unnamed = set(), [], {}, []
+        seen, new_files, walk_errors, unnamed, mounts = set(), [], {}, [], {}
         t = time.time()
-        for full, rel, ext, s_ in self.walk(coll, ok_sources, walk_errors, unnamed):
+        for full, rel, ext, s_ in self.walk(coll, ok_sources, walk_errors, unnamed, mounts):
             seen.add(rel)
             try:
                 st = full.stat()
@@ -430,6 +442,23 @@ class Worker:
             if r["rel_path"] not in seen and confirmed_missing(r):
                 missing.append(r)
         missing = [r for r in missing if source_for_rel(coll, r["rel_path"])[0]["label"] in complete]
+        # A dataset that is locked or not mounted looks like a folder without its files. Files that vanished together with
+        # a dataset seen before are held, however few they are. Checked now, not from the walk, and before moves are matched.
+        # ponytail: the number shown is from the folders checked last. Keep one per folder if two are out of reach in turn.
+        done = [s_ for s_ in ok_sources if s_["label"] in complete]
+        known = {m for s_ in done for m in (self.reg.get_state("mounts:" + s_["path"]) or []) + mounts.get(s_["label"], [])}
+        lost = [m + "/" for m in sorted(known) if not os.path.ismount(self.shares / m)]
+        held = [] if allowed else [r for r in missing if r["share_rel"].startswith(tuple(lost))]
+        if held:
+            missing = [r for r in missing if r not in held]
+            self.reg.set_state(f"retire_hold:{name}", {"count": len(held), "ts": iso()})
+            self.reg.event("retire_held", f"{len(held)} sources disappeared together with a dataset that is not mounted"
+                           f" ({', '.join(m for m in lost if any(r['share_rel'].startswith(m) for r in held))}). Their copies stay."
+                           " Unlock or mount it and restart the app. If it is gone for good, allow it from Admin or with"
+                           f" 'python3 -m ftc allow-retire \"{name}\"'.", "ERROR", name)
+        for s_ in done:      # a lost one stays known as long as it holds files
+            old = [m for m in self.reg.get_state("mounts:" + s_["path"]) or [] if held and m + "/" in lost]
+            self.reg.set_state("mounts:" + s_["path"], sorted({*old, *mounts.get(s_["label"], [])}))
         missing_by_sha = {}
         for r in missing:
             missing_by_sha.setdefault(r["sha256"], []).append(r)
@@ -450,19 +479,20 @@ class Worker:
                    and len(missing) > float(self.cfg.get("retire_guard_ratio", 0.2)) * max(considered, 1)
                    or len(missing) > int(self.cfg.get("retire_guard_max", 25)))
             if big and not allowed:
-                self.reg.set_state(f"retire_hold:{name}", {"count": len(missing), "ts": iso()})
+                self.reg.set_state(f"retire_hold:{name}", {"count": len(missing) + len(held), "ts": iso()})
                 self.reg.event("retire_held", f"{len(missing)} of {considered} sources disappeared at once. Nothing"
                                " was retired. Check the folder, then allow it from Admin or with"
                                f" 'python3 -m ftc allow-retire \"{name}\"'.", "ERROR", name)
                 return
-            self.reg.set_state(f"retire_hold:{name}", None)
+            if not held and len(complete) == len(coll["sources"]):
+                self.reg.set_state(f"retire_hold:{name}", None)
             for r in missing:
                 try:
                     if confirmed_missing(r):
                         self.orphan(coll, r)
                 except Exception as e:      # noqa: BLE001
                     self.reg.event("retire_error", f"{r['rel_path']}: {e}", "ERROR", name, r["id"])
-        elif len(complete) == len(coll["sources"]):
+        elif not held and len(complete) == len(coll["sources"]):
             self.reg.set_state(f"retire_hold:{name}", None)      # every folder checked, nothing missing (FTC-F36)
 
     def follow_move(self, coll, row, new_rel, new_share_rel, st):

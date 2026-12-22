@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- One file, no server. This policy forbids every connection, so nothing that is typed can leave the browser. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Install DocWeb</title>
+<style>
+:root {
+  --ink: #1e293b; --soft: #475569; --line: #e2e8f0; --edge: #7c8ba1; --paper: #f8fafc; --sheet: #fff; --deep: #1a2f74; --on-deep: #d6def5;
+  --blue: #2563eb; --blue-dark: #1d4ed8; --tint: #eef4ff; --ring: #b45309; --bad: #b91c1c; --warn: #7d4600; --warn-bg: #fdefd2; --ok: #10663f;
+  --text: "Atkinson Hyperlegible", "Segoe UI Variable Text", "Segoe UI", "Noto Sans", sans-serif;
+  color-scheme: light; accent-color: var(--blue);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font: 16px/1.5 var(--text); color: var(--ink); background: var(--paper); }
+header { background: var(--deep); color: #fff; padding: 32px 0; }
+header > div { padding: 0 24px; } legend { padding: 0; }
+header > div, main { max-width: 808px; margin: 0 auto; }
+header p { margin: 8px 0 0; color: var(--on-deep); max-width: 64ch; }
+main { padding: 8px 24px 64px; }
+h1 { font-size: 32px; line-height: 1.2; margin: 0; }
+h2 { font-size: 20px; line-height: 1.3; margin: 40px 0 8px; }
+p { margin: 0 0 12px; max-width: 68ch; }
+a { color: var(--blue); }
+code, pre, textarea, .path { font-family: "Cascadia Mono", Consolas, monospace; }
+code { font-size: 14px; overflow-wrap: anywhere; }
+label, legend { font-weight: 600; }
+.field { margin: 20px 0; }
+.field > label { display: block; margin-bottom: 4px; }
+.hint { color: var(--soft); font-size: 14px; margin: 4px 0 0; }
+input[type=text], textarea { width: 100%; min-height: 44px; padding: 8px 12px; font-size: 16px; color: var(--ink); background: var(--sheet); border: 1px solid var(--edge); border-radius: 8px; }
+input[type=text] { font-family: var(--text); }
+input.path { font-family: "Cascadia Mono", Consolas, monospace; font-size: 15px; }
+textarea { font-size: 15px; line-height: 1.5; resize: vertical; }
+::placeholder { color: #64748b; }
+[aria-invalid=true] { border-color: var(--bad); border-width: 2px; }
+.error { color: var(--bad); font-size: 14px; margin: 4px 0 0; }
+.error:empty { display: none; }
+:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+fieldset { border: 0; padding: 0; margin: 24px 0; }
+.choice { display: grid; grid-template-columns: 24px 1fr; gap: 0 8px; padding: 12px 0; border-bottom: 1px solid var(--line); font-weight: 400; cursor: pointer; }
+.choice input { width: 18px; height: 18px; margin: 3px 0 0; }
+.choice b { display: block; }
+.choice span span { color: var(--soft); font-size: 14px; }
+details { margin: 24px 0; }
+summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+.result { margin-top: 40px; border-top: 1px solid var(--line); }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 16px 0; }
+button { min-height: 44px; padding: 8px 20px; font: 600 16px var(--text); border: 1px solid var(--edge); border-radius: 8px; background: var(--sheet); color: var(--ink); cursor: pointer; }
+button:hover { border-color: var(--blue); background: var(--tint); }
+button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+button.primary:hover { background: var(--blue-dark); }
+#result-title:focus { outline: none; }
+#status { font-weight: 600; color: var(--ok); }
+#output { height: 220px; white-space: pre; font-size: 13px; }
+.note { background: var(--warn-bg); color: var(--warn); padding: 12px 16px; border-radius: 8px; }
+ol { padding-left: 24px; } li { margin: 8px 0; }
+@media (max-width: 480px) { header > div, main { padding-left: 16px; padding-right: 16px; } .actions button { width: 100%; } }
+</style>
+</head>
+<body>
+<header><div>
+<h1>Install DocWeb</h1>
+<p>Answer a few questions and this page writes the text that TrueNAS needs. What you type stays in this browser. Nothing is sent anywhere.</p>
+</div></header>
+<main>
+<p class="note" id="broken" role="alert" hidden>This is the page from the source code, without the text for TrueNAS in it. Take <code>install-form.html</code> from <b>Releases</b> on GitHub.</p>
+<noscript><p class="note">This page needs JavaScript. You can also fill in <code>install.yaml</code> by hand, see INSTALL.md.</p></noscript>
+<form id="form" novalidate autocomplete="off">
+
+<h2>Your NAS</h2>
+<div class="field">
+<label for="address">Address of the NAS</label>
+<input type="text" id="address" inputmode="decimal" placeholder="192.168.1.50" spellcheck="false" aria-describedby="address-hint address-error">
+<p class="hint" id="address-hint">The number in the address bar when you open TrueNAS.</p>
+<p class="error" id="address-error"></p>
+</div>
+<div class="field">
+<label for="root">Folder that holds your shares</label>
+<input type="text" class="path" id="root" placeholder="/mnt/tank" spellcheck="false" aria-describedby="root-hint root-error">
+<p class="hint" id="root-hint">In TrueNAS open <b>Shares</b>. If a share has the path <code>/mnt/tank/Documents</code>, write <code>/mnt/tank</code>.</p>
+<p class="hint">If your apps have a pool of their own, do not use that one here.</p>
+<p class="error" id="root-error"></p>
+</div>
+
+<fieldset>
+<legend>What may DocWeb open?</legend>
+<label class="choice"><input type="radio" name="access" value="all" checked><span><b>Everything in that folder</b><span>You choose the folders later, by clicking, in DocWeb. Only the folders you choose are converted.</span></span></label>
+<label class="choice"><input type="radio" name="access" value="some"><span><b>Only the folders I list here</b><span>DocWeb cannot see anything else. Another folder later needs a change in TrueNAS.</span></span></label>
+<div class="field" id="folders-field" hidden>
+<label for="folders">Folders, one on each line</label>
+<textarea id="folders" rows="4" placeholder="/mnt/tank/Documents" spellcheck="false" aria-describedby="folders-error"></textarea>
+<p class="error" id="folders-error"></p>
+</div>
+</fieldset>
+
+<h2>Where DocWeb keeps its own files</h2>
+<p>DocWeb makes these two folders itself. They can be on different pools.</p>
+<div class="field">
+<label for="state">Settings and database</label>
+<input type="text" class="path" id="state" placeholder="/mnt/tank/apps/docweb" spellcheck="false" aria-describedby="state-hint state-error">
+<p class="hint" id="state-hint">An SSD pool is best, if you have one.</p>
+<p class="error" id="state-error"></p>
+</div>
+<div class="field">
+<label for="library">Text Library</label>
+<input type="text" class="path" id="library" placeholder="/mnt/tank/TextLibrary" spellcheck="false" aria-describedby="library-hint library-error">
+<p class="hint" id="library-hint">Holds a second text copy of every document.</p>
+<p class="error" id="library-error"></p>
+</div>
+
+<details id="more">
+<summary>Company name, time zone and port</summary>
+<div class="field">
+<label for="company">Company name</label>
+<input type="text" id="company" maxlength="100" aria-describedby="company-hint company-error">
+<p class="hint" id="company-hint">Shown on the sign-in page. Leave it empty to show none.</p>
+<p class="error" id="company-error"></p>
+</div>
+<div class="field">
+<label for="zone">Time zone</label>
+<input type="text" id="zone" list="zones" spellcheck="false" aria-describedby="zone-hint zone-error">
+<datalist id="zones"></datalist>
+<p class="hint" id="zone-hint">Taken from this computer.</p>
+<p class="error" id="zone-error"></p>
+</div>
+<div class="field">
+<label for="port">Port</label>
+<input type="text" id="port" inputmode="numeric" value="8095" aria-describedby="port-hint port-error">
+<p class="hint" id="port-hint">Change it only if another app already uses 8095.</p>
+<p class="error" id="port-error"></p>
+</div>
+</details>
+
+<div class="actions"><button class="primary" type="submit">Make the text</button><span class="error" id="form-error" role="alert"></span></div>
+</form>
+
+<section class="result" id="result" hidden aria-labelledby="result-title">
+<h2 id="result-title" tabindex="-1">Paste this into TrueNAS</h2>
+<p class="note" id="wide">DocWeb can open everything in <code id="wide-root"></code>, whatever the share permissions say. Its web page can only read. Only DocWeb administrators can choose folders.</p>
+<div class="actions"><button class="primary" type="button" id="copy">Copy the text</button><button type="button" id="save">Save as a file</button><span id="status" role="status"></span></div>
+<textarea id="output" readonly spellcheck="false" aria-label="Text for TrueNAS"></textarea>
+<ol>
+<li>In TrueNAS open <b>Apps</b>, then <b>Discover Apps</b>.</li>
+<li>Press the <b>three dots</b> next to <b>Custom App</b> and choose <b>Install via YAML</b>.</li>
+<li>Name: <code>docweb</code>. Paste the text into the large field and press <b>Save</b>.</li>
+<li>Wait until <b>docweb</b> says <b>Running</b>. Under <b>Workloads</b> open the log of <b>docweb-web</b> and copy the code at the end of the line <b>with this code:</b></li>
+<li>Open <code id="open"></code>. The browser warns once, because DocWeb made its own certificate. Continue, then type the code.</li>
+<li>In DocWeb press <b>Folders</b>, <b>Add a folder</b>. Begin with a folder of about 20 copies, not with your real documents.</li>
+</ol>
+<p>The text holds details of your NAS. Do not post it anywhere.</p>
+</section>
+</main>
+
+<script type="text/plain" id="template">__INSTALL_YAML__</script>
+<script>
+"use strict";
+/* build:start  (also run by the tests, without a page) */
+function cleanPath(raw) {
+  const s = raw.trim();
+  if (!s) throw new Error("Fill this in.");
+  if (s.includes("\\") || /^[A-Za-z]:/.test(s)) throw new Error("This is the path as Windows writes it. Use the path from TrueNAS, which starts with /mnt/");
+  const p = s.replace(/\/{2,}/g, "/").replace(/\/$/, "");
+  if (!p.startsWith("/mnt/")) throw new Error("The path must start with /mnt/ and name your pool, for example /mnt/tank");
+  if (/[:"`\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(p)) throw new Error("A colon, a quotation mark or a line break is not possible in this path.");
+  if (p.split("/").some(x => x === "." || x === "..")) throw new Error("Write the full path, without . or ..");
+  return p;
+}
+const within = (a, b) => a === b || a.startsWith(b + "/");     // a is b or lies in it
+const inside = (a, b) => within(a.toLowerCase(), b.toLowerCase());   // some datasets do not tell capitals apart
+
+function check(v) {
+  const out = {}, errors = {};
+  const take = (key, fn) => { try { out[key] = fn(); } catch (e) { errors[key] = e.message; } };
+  take("address", () => {
+    const s = v.address.trim().replace(/^https?:\/\//i, "").replace(/[/:].*$/, "");
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+    if (!m || m.slice(1).some(x => +x > 255 || String(+x) !== x)) throw new Error("Write four numbers with dots, for example 192.168.1.50");
+    return s;
+  });
+  take("root", () => cleanPath(v.root));
+  take("state", () => cleanPath(v.state));
+  take("library", () => cleanPath(v.library));
+  take("company", () => {
+    if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(v.company)) throw new Error("Write the name on one line.");
+    return v.company.trim();
+  });
+  take("zone", () => {
+    let z = v.zone.trim();
+    try { const real = new Intl.DateTimeFormat("en", { timeZone: z }).resolvedOptions().timeZone; if (!Intl.supportedValuesOf || !Intl.supportedValuesOf("timeZone").includes(z)) z = real; } catch (e) { throw new Error("Choose a name from the list, for example Europe/London"); }
+    if (!/^[A-Za-z][A-Za-z0-9_+\/-]*$/.test(z)) throw new Error("Choose a name from the list, for example Europe/London");
+    return z;
+  });
+  take("port", () => {
+    const s = v.port.trim(), n = Number(s);
+    if (!/^\d+$/.test(s) || n < 1024 || n > 65535) throw new Error("Write a number from 1024 to 65535.");
+    return n;
+  });
+  out.folders = null;
+  if (v.access === "some") take("folders", () => {
+    const list = [];
+    for (const line of v.folders.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const p = cleanPath(line);
+      if (out.root && (p === out.root || !within(p, out.root))) throw new Error(p + " is not inside " + out.root);
+      const twice = list.find(x => inside(p, x) || inside(x, p));
+      if (twice) throw new Error(twice === p ? p + " is in the list twice." : p + " and " + twice + " lie in each other. Keep the outer one.");
+      list.push(p);
+    }
+    if (!list.length) throw new Error("Write at least one folder.");
+    return list;
+  });
+  for (const key of ["state", "library"]) {
+    if (!out[key]) continue;
+    if (out[key].split("/").length < 4) errors[key] = "Name a folder in the pool, not the pool itself.";
+    else if (out.root && inside(out.root, out[key])) errors[key] = "This folder holds your shares. DocWeb needs a folder of its own.";
+    else if (out.folders && out.folders.some(f => inside(out[key], f) || inside(f, out[key]))) errors[key] = "This overlaps with a folder of documents. Choose another place.";
+  }
+  if (out.state && out.library && !errors.library && (inside(out.state, out.library) || inside(out.library, out.state)))
+    errors.library = "This overlaps with the folder for settings. Choose another place.";
+  return { values: out, errors };
+}
+
+function build(template, v) {
+  const dollars = s => s.replace(/\$/g, () => "$$");             // Compose reads a single $ as a variable
+  const q = s => JSON.stringify(dollars(s));                     // valid as a quoted YAML text
+  const mounts = v.folders ? v.folders.map(f => [f, "/shares" + f.slice(v.root.length)]) : [[v.root, "/shares"]];
+  const lines = [];
+  for (const line of template.split(/\r?\n/)) {
+    if (/^\s*#/.test(line)) continue;                            // the notes for filling it in by hand
+    let m = /^(\s*)- "\/mnt\/POOL:\/shares(:ro)?"$/.exec(line);
+    if (m) { for (const [from, to] of mounts) lines.push(m[1] + "- " + q(from + ":" + to + (m[2] || ""))); continue; }
+    m = /^(\s*)- \/mnt\/POOL\/(TextLibrary|apps\/docweb)([^\s:]*):(\S+)/.exec(line);
+    if (m) { lines.push(m[1] + "- " + q((m[2] === "TextLibrary" ? v.library : v.state) + m[3] + ":" + m[4])); continue; }
+    lines.push(line
+      .replace("NAS-ADDRESS:8095:8095", () => v.address + ":" + v.port + ":8095")
+      .replace(/^(\s*)port: 8095$/, (_, a) => a + "port: " + v.port)
+      .replace(/"Your Company"|"\/mnt\/POOL"|"Europe\/London"|NAS-ADDRESS:8095|\/mnt\/POOL\/TextLibrary|\/mnt\/POOL\/apps\/docweb|NAS-ADDRESS/g, x => ({
+        '"Your Company"': q(v.company), '"/mnt/POOL"': q(v.root), '"Europe/London"': q(v.zone), "NAS-ADDRESS:8095": v.address + ":" + v.port,
+        "/mnt/POOL/TextLibrary": dollars(v.library), "/mnt/POOL/apps/docweb": dollars(v.state), "NAS-ADDRESS": v.address })[x]));
+  }
+  return "# DocWeb, made with the install form. It holds details of your NAS, so do not post it anywhere.\n" + lines.join("\n").trim() + "\n";
+}
+/* build:end */
+
+if (typeof document !== "undefined") {
+  const $ = id => document.getElementById(id), fields = ["address", "root", "folders", "state", "library", "company", "zone", "port"];
+  const template = $("template").textContent, form = $("form"), touched = new Set();
+  if (!template.includes("services:")) { $("broken").hidden = false; form.hidden = true; }
+  $("zone").value = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  if (Intl.supportedValuesOf) for (const z of ["UTC", ...Intl.supportedValuesOf("timeZone")]) $("zones").append(new Option(z));
+  const access = () => form.elements.access.value;
+  const read = () => Object.assign(Object.fromEntries(fields.map(f => [f, $(f).value])), { access: access() });
+  const show = (key, text) => { $(key + "-error").textContent = text || ""; $(key).setAttribute("aria-invalid", text ? "true" : "false"); };
+
+  $("root").addEventListener("input", () => {                    // suggest the places until they are changed by hand
+    let root = "";
+    try { root = cleanPath($("root").value); } catch (e) { /* still typing */ }
+    for (const [id, tail] of [["state", "/apps/docweb"], ["library", "/TextLibrary"]])
+      if (!touched.has(id)) $(id).value = root ? root + tail : "";
+  });
+  for (const id of ["state", "library"]) $(id).addEventListener("input", () => touched.add(id));
+  form.addEventListener("input", e => {
+    $("folders-field").hidden = access() !== "some";
+    $("result").hidden = true;                                   // the old text no longer fits the answers
+    $("form-error").textContent = "";
+    const now = check(read()).errors;                            // one answer can put another one right
+    for (const f of fields) if ($(f).getAttribute("aria-invalid") === "true") show(f, now[f]);
+  });
+  form.addEventListener("submit", e => {
+    e.preventDefault();
+    const { values, errors } = check(read());
+    for (const f of fields) show(f, errors[f]);
+    const wrong = fields.find(f => errors[f]);
+    if (wrong) {
+      if (["company", "zone", "port"].includes(wrong)) $("more").open = true;
+      $("form-error").textContent = "Correct the marked answers first.";
+      $(wrong).focus();
+      return;
+    }
+    $("output").value = build(template, values);
+    $("wide").hidden = !!values.folders;
+    $("wide-root").textContent = values.root;
+    $("open").textContent = "https://" + values.address + ":" + values.port + "/";
+    $("status").textContent = "";
+    $("result").hidden = false;
+    $("result-title").focus();
+  });
+  $("copy").addEventListener("click", async () => {
+    let done = false;
+    try { await navigator.clipboard.writeText($("output").value); done = true; } catch (e) {
+      $("output").select();
+      done = document.execCommand("copy");
+    }
+    $("status").textContent = done ? "Copied" : "Press Ctrl+C to copy the marked text.";
+  });
+  $("save").addEventListener("click", () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([$("output").value], { type: "text/yaml" }));
+    a.download = "docweb-install.yaml";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    $("status").textContent = "Saved";
+  });
+}
+</script>
+</body>
+</html>

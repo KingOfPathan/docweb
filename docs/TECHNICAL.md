@@ -1,6 +1,6 @@
 # DocWeb technical document
 
-For DocWeb 1.11.1. Readers: administrators, security reviewers and developers.
+For DocWeb 1.12.0. Readers: administrators, security reviewers and developers.
 
 To install, read [INSTALL.md](INSTALL.md). To learn the program step by step, read [WALKTHROUGH.md](WALKTHROUGH.md). For the daily commands, read [GUIDE.md](GUIDE.md).
 
@@ -115,7 +115,7 @@ The file `/opt/ftc/PACKAGES.txt` in the image lists the exact versions. There is
 
 Every `scan_minutes` (15) the worker walks through all configured folders.
 
-1. **Check the folder.** It must exist, lie inside the shares, sit on a mounted folder (`require_mounts`), and not be empty while the register knows documents in it. Otherwise nothing is done for this folder and an alert is shown. This is the protection against a disconnected disk looking like "all documents deleted".
+1. **Check the folder.** It must exist, lie inside the shares, sit on a mounted folder (`require_mounts`), and not be empty while the register knows documents in it. Otherwise nothing is done for this folder and an alert is shown. This is the protection against a disconnected disk looking like "all documents deleted". Datasets inside the folder are remembered from the last complete scan. Files that vanish together with one of them are held until it is back or an administrator allows it.
 2. **Find candidates.** Files with a known extension. Skipped: symbolic links, hidden files, `~$` lock files, recycle bins, snapshot folders, `_Retired`, `_Reports`, files that match `exclude`, and DocWeb's own copies.
 3. **Wait until a file is at rest.** It must be unchanged for `settle_seconds` (120).
 4. **Compare.** Check the size limit again, including files previously over the limit. For other unchanged files, matching size and time let the scan skip hashing. Otherwise its SHA-256 is worked out.
@@ -379,7 +379,7 @@ source_sha256: "4643871413c4..."
 source_size_bytes: 1204
 source_modified: "2026-12-17T02:11:39+00:00"
 processed_at: "2026-12-17T02:12:03+00:00"
-processor: "ftc 1.11.1"
+processor: "ftc 1.12.0"
 extraction: "pdftotext; pdftotext 22.12.0, tesseract 5.3.0, pandoc 2.17.1"
 page_count: 2
 ocr_pages: []
@@ -511,7 +511,7 @@ Current Edge, Chrome, Firefox and Safari. The layout adapts to phones and tablet
 
 ### 9.2 What is not protected
 
-- **Both containers run as root**, with most rights removed. The worker can read and write everything in the mounted folders. Mount only what is needed. A folder mounted with `:ro` cannot be written by anyone in the container. Its collection then needs "Write a text copy next to each original" switched off.
+- **Both containers run as root**, with most rights removed. The worker can read and write everything in the mounted folders. The install form offers two ways. The whole folder of the shares is convenient, because folders are then chosen in the web page. A document that takes over the worker could then damage everything in it, and a person who takes over the web page could read everything in it. A list of single folders limits both. Take regular snapshots in both cases. A folder mounted with `:ro` cannot be written by anyone in the container. Its collection then needs "Write a text copy next to each original" switched off.
 - **The Text Library and the copies beside the originals are plain files.** Whoever can open the share can read them. The rights of the Text Library share, and of every folder you chose for second copies, are your most important setting.
 - **Copies beside originals** inherit what your file system gives new files in that folder. Check the rights of one new copy in a sensitive folder after installation.
 - **Data on the disk is not encrypted** by DocWeb. Use an encrypted dataset or disk.
@@ -634,8 +634,8 @@ All promises, pages and commands are the same on every platform.
 **Without Python on the machine**, build the image first and run the setup inside it. Replace `/mnt/user` by the folder that holds both your shares and the future DocWeb folder. It must be the same path on both sides:
 
 ```sh
-docker build -t docweb:1.11.1 .
-docker run --rm -it -v "$PWD":/package:ro -v /mnt/user:/mnt/user docweb:1.11.1 python3 /package/deploy/setup.py
+docker build -t docweb:1.12.0 .
+docker run --rm -it -v "$PWD":/package:ro -v /mnt/user:/mnt/user docweb:1.12.0 python3 /package/deploy/setup.py
 ```
 
 ### 12.4 Linux server with Docker
@@ -815,7 +815,7 @@ A snapshot of the file system is a safe copy of the databases. If you copy files
 `https://<address>:8095/healthz` gives JSON without a sign in:
 
 ```json
-{"status": "ok", "heartbeat_age_s": 12, "last_cycle_age_s": 340, "paused": false, "version": "1.11.1"}
+{"status": "ok", "heartbeat_age_s": 12, "last_cycle_age_s": 340, "paused": false, "version": "1.12.0"}
 ```
 
 | `status` | HTTP | Meaning |
@@ -900,7 +900,7 @@ The log is `<DocWeb folder>/logs/ftc-YYYY-MM.log`. `docker logs docweb-worker` s
 python3 -m unittest -v tests/test_regression.py
 ```
 
-225 tests, including two comparisons skipped unless the earlier package is supplied. All test documents are generated. The tests cover scanning, moving, retirement, all protections, extraction, OCR with turned, crooked and shaded pages, pictures in Office files, search, web access rights, damaged input, time and space limits and the setup script. `tests/test_settings_ci.py` checks the settings rules, the Compose limits, the automatic test runs and the tag `stable`.
+225 tests, including two comparisons skipped unless the earlier package is supplied. All test documents are generated. The tests cover scanning, moving, retirement, all protections, extraction, OCR with turned, crooked and shaded pages, pictures in Office files, search, web access rights, damaged input, time and space limits and the setup script. `tests/test_settings_ci.py` checks the settings rules, the Compose limits, the automatic test runs, the tag `stable` and the release of the install form. `tests/test_whole_pool.py` checks access to a whole folder of shares and datasets that disappear. `tests/test_install_form.py` checks the text the install form writes, with Node if it is there.
 
 Rules for changes: every fix comes with a test that fails without it. The tables, the copy mark, the short names of collections and the meaning of stored paths change only with a migration. No new dependencies from outside Debian. No inline scripts or styles, because the page policy blocks them.
 

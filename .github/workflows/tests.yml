@@ -24,5 +24,20 @@ jobs:
           sed -e 's/NAS-ADDRESS/192.168.1.50/g' -e 's#ghcr.io/OWNER/#ghcr.io/example/#' deploy/install.yaml > "$RUNNER_TEMP/install.yaml"
           docker compose -f "$RUNNER_TEMP/install.yaml" config -q
           docker compose -f deploy/compose.yaml config -q
+          node - "$RUNNER_TEMP" <<'EOF'
+          const fs = require("fs"), page = fs.readFileSync("deploy/install-form.html", "utf8");
+          const code = page.slice(page.indexOf("/* build:start"), page.indexOf("/* build:end"));
+          const { check, build } = new Function(code + "; return { check, build };")();
+          const { values, errors } = check({ address: "192.168.1.50", root: "/mnt/tank", access: "some", folders: "/mnt/tank/Lifts $1 #2\n/mnt/tank/Office/Cleaning",
+            state: "/mnt/fast/docweb", library: "/mnt/tank/TextLibrary", company: "Office \"North\" & $Co: #1", zone: "Europe/London", port: "8443" });
+          if (Object.keys(errors).length) throw new Error(JSON.stringify(errors));
+          fs.writeFileSync(process.argv[2] + "/form.yaml", build(fs.readFileSync("deploy/install.yaml", "utf8").replace("OWNER", "example"), values));
+          EOF
+          docker compose -f "$RUNNER_TEMP/form.yaml" config --format json | python3 -c "
+          import json, sys
+          s = json.loads(sys.stdin.read().replace('\$\$', '\$'))['services']     # config prints every dollar sign doubled
+          assert s['worker']['environment']['FTC_COMPANY'] == 'Office \"North\" & \$Co: #1', s['worker']['environment']
+          assert ('/mnt/tank/Lifts \$1 #2', '/shares/Lifts \$1 #2') in [(v['source'], v['target']) for v in s['worker']['volumes']], s['worker']['volumes']
+          assert s['web']['ports'][0]['published'] == '8443', s['web']['ports']"
       - name: Run all tests
         run: /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py'

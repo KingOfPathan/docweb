@@ -13,7 +13,7 @@ DocWeb needs a machine with a normal Intel or AMD processor (amd64, arm64 is not
 
 # A. Install via YAML
 
-Written for people who have never installed an app this way. You copy a prepared text, put your own four values in it, and paste it into TrueNAS. You type no commands. Nothing here changes your documents.
+The install form makes the text for TrueNAS. You type no commands. Nothing here changes your documents.
 
 **Words you will meet**
 
@@ -38,14 +38,7 @@ Written for people who have never installed an app this way. You copy a prepared
 3. Open **Apps** on the left. If TrueNAS asks for a pool for apps, choose one and save. An SSD is best. If you closed that question, find **Choose Pool** under **Configuration**.
 4. Open **Shares** on the left. The list of Windows (SMB) shares shows a **path** for each share, for example `/mnt/tank/Documents`.
 
-Write down these four values. The examples on this page use the middle column:
-
-| What | Example | Yours |
-|---|---|---|
-| IP address of the NAS | `192.168.1.50` | |
-| Path of the share, without its last part | `/mnt/tank` | |
-| Last part of the path, the folder with documents | `Documents` | |
-| Time zone, the name from [this list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), column "TZ identifier" | `Europe/London` | |
+Write down the IP address and the full path. For `/mnt/tank/Documents`, the folder that holds the shares is `/mnt/tank`. Check your time zone too. You can look up its name in the [TZ identifier column](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones).
 
 ### 2. Make a folder to try it
 
@@ -55,46 +48,19 @@ Begin with **copies** of about 20 documents, not with your real folder.
 2. Make a new folder `DocWeb-Test` in it.
 3. Copy some typical documents into it: a PDF, a scan, a Word file, an Excel file.
 
-Your folder for the next step is then `Documents/DocWeb-Test`, with `/` between the two.
+The full test path is now `/mnt/tank/Documents/DocWeb-Test`.
 
 ### 3. Fill in the text
 
-1. On the page of DocWeb on GitHub press **Releases**, open the newest one and download `install.yaml` under **Assets**.
-2. Open the file with Notepad: right click, **Open with**, **Notepad**. Do not use Word, because it changes quotation marks.
-3. Press **Ctrl+H** (Replace). Replace these three, each with **Replace all**. Write them exactly, with the same capital letters:
+Open the [install form](https://kingofpathan.github.io/docweb/). To work offline, download `install-form.html` from **Assets** in the newest GitHub release. Double-click it. Both open the same page. Your answers stay in your browser.
 
-| Find | Replace with | Example |
-|---|---|---|
-| `NAS-ADDRESS` | the IP address of your NAS | `192.168.1.50` |
-| `/mnt/POOL` | the path without its last part, with no `/` at the end | `/mnt/tank` |
-| `MY-FOLDER` | the folder that DocWeb should read | `Documents/DocWeb-Test` |
-
-4. Near the top, change `Your Company` and `Europe/London`. Keep the quotation marks. For no company name leave only `""`.
-5. Save the file. It now holds details of your NAS, so do not upload or send it to anybody.
-
-The lines near the top now look like this:
-
-```yaml
-x-settings: &settings
-  FTC_ADDRESS: "192.168.1.50"
-  FTC_COMPANY: "Example Office"
-  FTC_SHARES: "/mnt/tank"
-  TZ: "Europe/London"
-```
-
-and the line for your folder is there twice, once under `worker:` and once under `web:` with `:ro` (read only) at the end:
-
-```yaml
-      - "/mnt/tank/Documents/DocWeb-Test:/shares/Documents/DocWeb-Test"
-      - "/mnt/tank/Documents/DocWeb-Test:/shares/Documents/DocWeb-Test:ro"
-```
-
-**Check before you go on:**
-
-- Search (Ctrl+F) for `NAS-ADDRESS`, `POOL` and `MY-FOLDER`. Nothing may be found.
-- The folder is written exactly as on the NAS, also capital letters and spaces. With a wrong name Docker makes a new empty folder.
-- You did not add or remove spaces at the start of a line, and used no Tab key.
-- The line `x-image` does not say `OWNER`. If it does, the file comes from the source and not from a release. Put the name of the publisher there, in small letters. For a private image also change `docweb:` to the name of the repository, for example `docweb-test:`.
+1. Enter the IP number in **Address of the NAS**. Enter `/mnt/tank` in **Folder that holds your shares** if that is where your shares are.
+2. Choose how much DocWeb can see. **Never give it all of `/mnt`.** If your apps have a pool of their own, leave that pool out. If everything is on one pool and you do not want DocWeb to see it all, list the folders.
+   - **Everything in that folder** gives the worker read and write access. The web page can only read the shares. DocWeb can open everything there whatever the share permissions say. Only DocWeb administrators can choose folders. Only the folders they choose are converted.
+   - **Only the folders I list here** limits access to documents. In **Folders, one on each line**, enter the full test path above. You can add more paths later in TrueNAS.
+3. Check **Settings and database** and **Text Library**. Give each its own folder outside the folders you will convert. They can be on different pools. For snapshots, create these folders as datasets before you install.
+4. Fill in **Company name** or leave it blank. Check **Time zone**. Leave **Port** at `8095` if it is free.
+5. Press **Make the text**. Correct any marked answers and try again. Press **Copy the text**. You can also press **Save as a file**. Keep the text private. It contains details of your NAS.
 
 ## A2. Paste it into TrueNAS
 
@@ -110,12 +76,12 @@ Then for every image:
 1. Open **Apps** on the left, then **Discover Apps** at the top right.
 2. Press the **three dots** at the top right, next to **Custom App**, and choose **Install via YAML**.
 3. **Name:** `docweb`, in small letters.
-4. Go back to Notepad, press **Ctrl+A** and **Ctrl+C**. Click into the large text field in TrueNAS. If there is something in it, press **Ctrl+A**. Then press **Ctrl+V**.
+4. Click in the large text field. Press **Ctrl+A** and then **Ctrl+V** to paste the full text from the form.
 5. Press **Save**.
 
 TrueNAS downloads the image, which takes some minutes. Then **docweb** is in the list of apps and says **Running**.
 
-DocWeb makes its settings, a certificate and the database by itself, in `/mnt/tank/apps/docweb`, and puts text copies into `/mnt/tank/TextLibrary`. If you want snapshots of these two, make them as datasets before. A new `TextLibrary` is not a share, so nobody sees it in Windows until you share it.
+DocWeb makes its settings, certificate and database in the folder you chose. In this example it uses `/mnt/tank/apps/docweb` and puts text copies in `/mnt/tank/TextLibrary`. A new Text Library is hidden from Windows until you share it.
 
 ## A3. The first administrator
 
@@ -135,9 +101,9 @@ Only somebody who can read the log can do this, and only while there is no user.
 
 ### 3. The first folder
 
-1. Press **Folders**, **Add a folder** and open your test folder.
+1. As a DocWeb administrator, press **Folders**, then **Add a folder**. Open **Documents**, then **DocWeb-Test**.
 2. Look at the number of documents on the right. It must fit what you copied.
-3. Give the collection a name, for example `Test`, and press **Add this folder**.
+3. Enter `Test` in **Name of the new collection**. Press **Add this folder**.
 
 Conversion starts within a minute or two. Scans with more than five pages wait for the night.
 
@@ -147,17 +113,23 @@ Before you add real folders, read section 6 of [GUIDE.md](GUIDE.md). [WALKTHROUG
 
 ### More folders
 
-Each folder needs one line in both lists. In TrueNAS: **Apps**, **docweb**, **Edit**. Copy the line of your test folder, paste it directly below, and change the name on **both sides** of the colon. Do the same in the second list, with `:ro` at the end:
+With **Everything in that folder**, open **Folders**, then **Add a folder**. A new folder needs no change in TrueNAS. For a new dataset, restart the app once first.
+
+With **Only the folders I list here**, check whether a listed folder already contains the new one. If it does, choose it in DocWeb. Otherwise paste its path on the **Folders** page to get both lines. In TrueNAS open **Apps**, **docweb**, **Edit**. Add one line under each `volumes:` list. Keep the same folder name on both sides of the colon.
+
+For example, add this under `worker:`
 
 ```yaml
       - "/mnt/tank/Contracts:/shares/Contracts"
 ```
 
+Add this under `web:` for read access only.
+
 ```yaml
       - "/mnt/tank/Contracts:/shares/Contracts:ro"
 ```
 
-**Save**, then add the folder on the **Folders** page of DocWeb. The page also writes the two lines for you.
+Press **Save**. In DocWeb open **Folders**, then **Add a folder**.
 
 ### More users
 
@@ -168,6 +140,12 @@ python3 -m ftc adduser NAME --role viewer --collections "Contracts,Building Noti
 ```
 
 **Never forward port 8095 on your router.**
+
+### Edit install.yaml by hand
+
+Download `install.yaml` from the newest release. Open it in Notepad. Replace every `NAS-ADDRESS` and `/mnt/POOL` with your NAS IP number and the folder that holds your shares. Change `Your Company` and `Europe/London`. Keep the quotes and spaces. Use `""` for no company name. Check spelling and capitals. Docker can create an empty folder for a wrong path.
+
+This gives access to the whole folder. For limited access replace both share lines with lines like those in **More folders**. Check that no placeholders remain. If `x-image` still says `OWNER`, use the release file or enter the publisher in small letters and check the private image name. Save the file privately. Press **Ctrl+A**, then **Ctrl+C**. Follow A2.
 
 ## A4. Update and go back with install.yaml
 
@@ -198,7 +176,16 @@ The command prints the selected folder, verifies the complete inventory, sizes a
 
 If **System** or the worker log warns about the address or expiry, confirm the NAS address in the YAML and `smb_host` in `config/ftc.yaml`. Stop the app. Move both `certs/docweb.crt` and `certs/docweb.key` into a new private dated folder. Keep the pair together. Start the app to generate a new pair. Check the address, expiry and fingerprint before trusting the new certificate. To reverse this, stop again, save the new pair separately and put the original pair back.
 
-**Other changes:** more folders with **Edit**, in both lists of `volumes:`. The **Folders** page writes the two lines for you. Company name, times and OCR in `config/ftc.yaml` in the DocWeb folder, then restart the app.
+**Other changes**
+
+An existing 1.11 installation keeps working unchanged. To switch to the whole folder, check the access warning in A1 first. Open **Apps**, **docweb**, **Edit**. Keep the same folder as `FTC_SHARES`. Replace only the lines for document folders in each `volumes:` list with one line. Leave the settings and library lines alone.
+
+| List | Example for `/mnt/tank` |
+|---|---|
+| `worker:` | `- "/mnt/tank:/shares"` |
+| `web:` | `- "/mnt/tank:/shares:ro"` |
+
+Press **Save**. Choose more folders as in A3. To change the company name, times or OCR, edit `config/ftc.yaml` in the DocWeb folder and restart the app.
 
 **To uninstall,** see "Uninstall" below. To install it again, paste the same text again.
 
@@ -206,16 +193,17 @@ If **System** or the worker log warns about the address or expiry, confirm the N
 
 | What you see | What to do |
 |---|---|
-| An error about YAML, or Save does nothing | A space or quotation mark was lost. Download `install.yaml` again and repeat A1, step 3 |
+| An error about YAML, or Save does nothing | A space or quotation mark may be missing. Repeat A1, step 3. Paste the full text again |
 | `denied` or `unauthorized` while downloading | The image is private, and the sign in is missing, has ended or is wrong. See the start of A2 |
 | `not found` or `manifest unknown` | The name or number in the line `x-image` is wrong. `stable` exists from version 1.11.0 on |
 | No **Update available** for a new version | TrueNAS checks only now and then. For a private image the sign in of A2 must still be valid |
-| `port is already allocated` or `address already in use` | Another program uses port 8095. Often an older DocWeb that still runs. Stop it first |
-| `cannot assign requested address` | The IP address in the text is not that of this NAS |
+| `port is already allocated` or `address already in use` | Choose a free **Port** in the form. Make and paste the text again. Use that port in the browser |
+| `cannot assign requested address` | Check **Address of the NAS** against the TrueNAS address bar. Make and paste the text again |
 | The app stops again, and the log of **docweb-worker** says `FTC_ADDRESS must be the address of the NAS` | Write only the number there, without `https://` and without `/` |
-| The page does not open | Type `https://` and not `http://`. Wait two minutes after the first start. Your PC must be in the same network as the NAS |
+| The page does not open | Check the address and port. Use `https://` on the same network as the NAS. Wait two minutes after the first start |
 | The code is not accepted | After a restart there is a new code. Use the last one in the log |
-| The folder is not in the list, or is empty | Its name in the text differs from the one on the NAS. Correct both lines with **Edit** |
+| The folder is not in the list, or is empty | Check the path and capitals. For the whole folder, restart after adding a dataset. For listed folders, check both lines as in A3 |
+| **Admin** shows a locked or unmounted dataset | DocWeb holds the missing files. It retires nothing from that dataset. Unlock or mount it and restart the app |
 | Documents stay at "Waiting for night OCR" | Expected for scans with more than five pages |
 
 You can always start again: **Stop** and **Delete** the app (see "Uninstall") and paste the corrected text. Your documents stay. If the address, company name or time zone was wrong at the first start, also correct it in `config/ftc.yaml` in the DocWeb folder, because the text is read for these only once.
@@ -269,7 +257,7 @@ chmod 0700 "$DATA"/control "$DATA"/certs && chmod 0750 "$DATA"/config "$DATA"/re
 openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes -keyout "$DATA/certs/docweb.key" -out "$DATA/certs/docweb.crt" \
   -subj "/CN=docweb.local" -addext "subjectAltName=IP:$ADDRESS"
 chmod 0600 "$DATA/certs/docweb.key"
-docker build -t docweb:1.11.1 .
+docker build -t docweb:1.12.0 .
 ```
 
 The browser warns about this certificate until you add `docweb.crt` to the trusted certificates of your computers.

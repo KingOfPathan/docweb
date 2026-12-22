@@ -25,10 +25,12 @@ DocWeb runs entirely on your own machine. It sends no documents, no text and no 
 
 1. **Look up** the IP address of your NAS and the path of a shared folder. TrueNAS shows the path under **Shares**, for example `/mnt/tank/Documents`.
 2. **Make a test folder** in it and put about 20 copies of documents there. Do not start with your real folder.
-3. **Download** `install.yaml` from the newest release on this page and open it in Notepad.
-4. **Replace** `NAS-ADDRESS`, `/mnt/POOL` and `MY-FOLDER` with your own values, everywhere in the text.
-5. **Paste** the text in TrueNAS: **Apps**, **Discover Apps**, three dots at the top right, **Install via YAML**. Name it `docweb` and save.
-6. **Open DocWeb** with the button on the app page. The log of `docweb-web` shows the code for your first sign in.
+3. Open the [install form](https://kingofpathan.github.io/docweb/) or double-click `install-form.html` from the newest release to work offline. Your answers stay in the browser.
+4. Fill in the form. **Everything in that folder** lets DocWeb open everything there whatever the share permissions say. Never give it all of `/mnt`. If your apps have a pool of their own, leave that pool out. To limit access choose **Only the folders I list here**.
+5. Press **Make the text**, then **Copy the text**. In TrueNAS open **Apps**, **Discover Apps**, then the three dots and **Install via YAML**. Name it `docweb`, paste the text and save.
+6. Press **Open DocWeb**. Use the code in the log of `docweb-web` to make the first administrator. Under **Folders**, press **Add a folder** and choose the test folder. Only folders chosen by administrators are converted.
+
+You can still [edit `install.yaml` by hand](docs/INSTALL.md#edit-installyaml-by-hand).
 
 By default a text copy is written **beside each document**, and a second one into the Text Library. You can switch each of them off for every collection.
 

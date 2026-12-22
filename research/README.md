@@ -189,4 +189,15 @@ Rules for an app in the official catalog ([CONTRIBUTIONS.md](https://github.com/
 | README, explained storage, images rather from ghcr | Prepared in 1.9.0, see `docs/PUBLISH.md` |
 | Declare a user other than root | **No.** The worker writes into folders with any permissions. This needs an answer first |
 | App must not talk to the management of TrueNAS | Yes. Only `deploy/update.py` does, and it is not part of the app |
-| Installation through a form, no commands | No commands since 1.9.0. The form for the catalog is still missing |
+| Installation through a form, no commands | No commands since 1.9.0. Since 1.12.0 `deploy/install-form.html` writes the text. The form for the catalog is still missing |
+
+### Access to the whole pool (1.12.0, 22 Dec 2026)
+
+Asked for by a user during a first installation: give the app one big folder and choose inside it, as sync programs do.
+
+| Question | Decision |
+|---|---|
+| A dataset made while the app runs is not seen, because Docker mounts are private by default | A restart, and a note in the folder list. `propagation: rslave` would avoid it, but Docker refuses it when the host mount is not shared. **Not tried on TrueNAS** |
+| A wrong path makes an empty folder on the NAS, because the short form of `volumes:` creates it | Kept, because people copy such lines by hand. The long form with `create_host_path: false` would stop the start instead. Try it on TrueNAS first |
+| A locked dataset looks like an empty folder | The mounts seen at the last complete scan are kept in the register. Files that vanish together with one are held |
+| How DocWeb knows its own folders under another path | Device and inode, compared inside one container. The web container has no `/state` itself, so `config` in it is compared |

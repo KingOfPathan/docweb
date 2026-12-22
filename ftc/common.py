@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-VERSION = "1.11.1"
+VERSION = "1.12.0"
 MARKER = 'processor: "ftc '            # present in the front matter of every file ftc writes
 OUT_SUFFIX = " - Full Text.md"
 
@@ -364,11 +364,40 @@ def exists_exact(path):
 
 
 def on_mount(path, stop):
-    """True if path, or a folder between it and stop (exclusive), is a mount point."""
+    """True if path, or a folder between it and stop, is a mount point. Also stop itself, when a whole pool is shared."""
     p = Path(os.path.realpath(path))
     stop = Path(os.path.realpath(stop))
     while p != stop and stop in p.parents:
         if os.path.ismount(p):
+            return True
+        p = p.parent
+    return p == stop and os.path.ismount(stop)
+
+
+def folder_id(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def own_ids(cfg):
+    """DocWeb's own folders. With a whole pool shared they are also seen among the documents, under another path."""
+    state = Path(cfg["state_dir"])
+    return {folder_id(p) for p in (cfg["library_root"], state, state / "config")} - {None}
+
+
+def is_own(path, own):
+    """The web container has only the folders inside the state folder, so that one is known by its config folder."""
+    return folder_id(path) in own or folder_id(os.path.join(path, "config")) in own
+
+
+def inside_own(path, root, own):
+    """True if path is one of DocWeb's own folders or lies in one."""
+    p, root = Path(os.path.realpath(path)), Path(os.path.realpath(root))
+    while p != root and root in p.parents:
+        if is_own(p, own):
             return True
         p = p.parent
     return False

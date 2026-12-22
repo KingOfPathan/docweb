@@ -1,11 +1,11 @@
 # DocWeb for TrueNAS 24.10 or newer. Paste this into Apps > Discover Apps > (three dots) > Install via YAML.
 #
-# Replace these in a text editor first (Find and replace, every place):
+# Easier: open install-form.html from the same release. It asks a few questions and writes this text for you.
+#
+# By hand, replace these in a text editor first (Find and replace, every place):
 #
 #   NAS-ADDRESS         the IP address of your NAS, for example 192.168.1.50
 #   /mnt/POOL           the folder that holds your shares, for example /mnt/tank
-#   MY-FOLDER           the folder there that DocWeb should read, for example Documents. It is in two lines, under "worker" and under "web".
-#                       For more folders copy both lines
 #
 # and change "Your Company" and "Europe/London". DocWeb makes its folders, settings and certificate by itself at the
 # first start. The log of docweb-web then shows the code for the first administrator.
@@ -77,10 +77,12 @@ services:
       retries: 3
       start_period: 5m
     volumes:
-      # Folders DocWeb may read and write copies into, one line each.
-      # For a folder it must never write into, add :ro at the end, "/mnt/POOL/MY-FOLDER:/shares/MY-FOLDER:ro", and switch
-      # off "Write a text copy next to each original" for its collection. Then the text copies are only in the Text Library
-      - "/mnt/POOL/MY-FOLDER:/shares/MY-FOLDER"
+      # Everything in this folder can be chosen on the Folders page of DocWeb. Only chosen folders are converted.
+      # To give access to single folders only, write one line for each instead, here and under "web" (there with :ro at the end):
+      #   - "/mnt/POOL/Documents:/shares/Documents"
+      # With :ro here too, DocWeb can never write into the folder. Then switch off "Write a text copy next to each
+      # original" for its collection, and the text copies are only in the Text Library
+      - "/mnt/POOL:/shares"
       - /mnt/POOL/TextLibrary:/library
       - /mnt/POOL/apps/docweb:/state
     deploy:
@@ -114,8 +116,8 @@ services:
       timeout: 10s
       retries: 3
     volumes:
-      # The same folders, read only
-      - "/mnt/POOL/MY-FOLDER:/shares/MY-FOLDER:ro"
+      # The same, read only
+      - "/mnt/POOL:/shares:ro"
       - /mnt/POOL/TextLibrary:/library:ro
       - /mnt/POOL/apps/docweb/register:/state/register:ro
       - /mnt/POOL/apps/docweb/config:/state/config:ro
