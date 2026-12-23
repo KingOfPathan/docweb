@@ -145,6 +145,7 @@ Every result shows the page and the sentence. Click the sentence to open the doc
 | without a word | `lease NOT car` |
 | an amount | `3500` also finds 3,500 |
 | a file by name | Type a part of the name and choose from the list |
+| only in PDFs, or only in Word files | `pdf` or `word` under **File type**. Several: `pdf, excel` |
 
 **Search index unavailable** means DocWeb could not search the named collection. Try again later. Tell the administrator if the warning remains.
 
@@ -228,7 +229,9 @@ In the picture, "low ocr confidence 52" is a letter that was out of focus. The r
 | **Retry failed documents** | After the reason is fixed |
 | **Check all copies** | Every few months. Compares all copies with the register |
 
-Below are the latest activity, requests, users, and who opened or searched what. **Daily reports** has one page for every day.
+Below are the latest activity, requests, users, and who opened or searched what. **Daily reports** has one page for every day. The version number at the top opens **What's new**.
+
+**Error log** makes one file with everything about errors. Use **Download without names** when somebody outside the office helps you. Never post the one with names publicly.
 
 ### D3. The message that needs a decision
 

@@ -26,7 +26,7 @@ import os
 import sys
 import sqlite3
 
-from .common import config_path, load_config, read_place, setup_dir, setup_logging, stop_cleanly
+from .common import config_path, load_config, log, read_place, setup_dir, setup_logging, stop_cleanly
 from .register import Register, SearchIndex, control_db, make_snippet
 
 
@@ -128,7 +128,10 @@ def main(argv=None):
     w = Worker(cfg)
     if cmd == "worker":
         stop_cleanly()
-        w.loop()
+        try:
+            w.loop()
+        finally:
+            log.info("DocWeb worker stopped")      # missing in the log: it was killed, or the power went
     elif cmd == "run":
         print(f"{w.run_once()} files processed")
     elif cmd == "missing":

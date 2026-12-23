@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.15.0 (23 Dec 2026)
+
+**Finds more, and helps when something goes wrong.**
+
+- **Search by file type.** Type `pdf` or `word` under **File type**, or pick from the list. Several work too, such as `pdf, docx`. Empty means all documents. **Browse** has the same field.
+- **Old Word and PowerPoint files,** `.doc` and `.ppt`, are read now, also in Arabic. DocWeb takes up the ones it listed as unsupported by itself. Files from before Office 97 stay unsupported. A `.doc` that is really another format is noticed and read.
+- **PowerPoint:** slides come in the order of the show, tables stay tables.
+- **Charts** in Word, Excel and PowerPoint: title, names and numbers are in the text now.
+- **Word:** the words at the top and bottom of the pages can be found, for example a contract number that stands nowhere else.
+- **Old Excel files,** `.xls`: dates are dates and no longer numbers.
+- **Error log** under **System**: one file with everything about errors, to keep or to give to someone who helps. Choose with or without the names of your files. DocWeb sends it nowhere. A page that fails shows a number that is also in this file.
+- **What's new:** the version number under **System** opens this list, without internet.
+- The page in TrueNAS has more notes and a second button for the project. Only new installations show them, because TrueNAS reads them from the YAML.
+- The guides show the right way to update in TrueNAS: click the name of the app, do not tick its box. The first page of the project is written for beginners.
+- A version is published only after the owner pressed Approve on GitHub.
+
+**After this update DocWeb reads some documents once more:** Word, Excel and PowerPoint files whose copies it made itself. Search keeps the old text until the new one is there. Copies made by hand or edited by a person stay as they are, also when they are edited while the document waits. The originals are not touched. In a large library this can take some hours.
+
+If the new reading of a document fails, the old text stays too. Existing installations need no change in the settings or the Compose file. The register format is unchanged. You can go back to 1.14.0 by its version number. It lists `.doc` and `.ppt` as unsupported again when they change, and copies made meanwhile stay.
+
 ## 1.14.0 (22 Dec 2026)
 
 **You can see what DocWeb is doing.** Asked for after the first big installations, where a second collection seemed to do nothing.

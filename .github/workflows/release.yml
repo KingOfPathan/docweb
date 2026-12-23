@@ -10,6 +10,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-24.04
+    environment: release      # waits for the owner to press Approve, if docs/PUBLISH.md section 4 was followed
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
@@ -71,8 +72,11 @@ jobs:
           done
           python3 -c "import sys; form, text = (open(f, encoding='utf-8').read() for f in sys.argv[1:]); assert form.count('__INSTALL_YAML__') == 1; open('install-form.html', 'w', encoding='utf-8').write(form.replace('__INSTALL_YAML__', text))" deploy/install-form.html install-limited.yaml
           docker run --rm "$IMAGE" cat /opt/ftc/PACKAGES.txt > packages.txt
+          awk -v head="## $VERSION " 'index($0, head) == 1 {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "Changes: see CHANGELOG.md." > notes.md
+          printf '\nTo install, read docs/INSTALL.md and paste install.yaml unchanged for access to all pools. For limited access open install-form.html.\n' >> notes.md
           # the release exists already if the tag was made on the Releases page
-          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" $(case "$VERSION" in *-*) echo --prerelease;; esac) --title "DocWeb $VERSION" --notes "Changes: see CHANGELOG.md. To install, read docs/INSTALL.md and paste install.yaml unchanged for access to all pools. For limited access open install-form.html."
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" $(case "$VERSION" in *-*) echo --prerelease;; esac) --title "DocWeb $VERSION" --notes-file notes.md
           gh release upload "$GITHUB_REF_NAME" install-form.html install.yaml install-limited.yaml packages.txt --clobber
       - name: Move stable to the newest version
         # TrueNAS compares the image behind "stable" with the one it runs and then shows "Update available".

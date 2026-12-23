@@ -18,7 +18,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import extract as ex, output
+from . import errorlog, extract as ex, output
 from .common import open_regular, regular_bytes
 from .common import (OUT_SUFFIX, SKIP_DIRS, SKIP_FILE_PREFIXES, SUPPORTED, UNSUPPORTED, VERSION,
                      config_errors, contained, exists_exact, expected_share_rel, in_window, is_text, iso,
@@ -925,7 +925,10 @@ class Worker:
             raise ex.ExtractionError("unsupported", f"{row['ext']} files are not converted")
         ocr_allowed = ocr_allowed and in_window(self.cfg["ocr_window"])      # the night may have ended since the batch was made
         cfg = self.cfg if ocr_allowed else dict(self.cfg, _remaining=int(self.cfg["ocr_daytime_max_pages"]))
-        kind = SUPPORTED[row["ext"]]
+        ext = row["ext"]
+        if ext in (".doc", ".ppt") and (real := ex.real_type(src)):
+            src, ext = src.rename(src.with_suffix(real)), real          # src is the private snapshot, never the original
+        kind = SUPPORTED[ext]
         if kind == "pdf" and not ocr_allowed:
             try:
                 need = ex.estimate_ocr_pages(src, self.cfg["per_file_timeout"], int(self.cfg["ocr"]["min_chars"]))
@@ -940,7 +943,7 @@ class Worker:
                 raise ex.ExtractionError("deferred", f"{need} pages need OCR, deferred to {self.cfg['ocr_window']}")
         if kind == "image" and not ocr_allowed:
             ocr_allowed = int(self.cfg["ocr_daytime_max_pages"]) >= 1     # 0 means no OCR at all by day
-        if row["ext"] in ZIP_TYPES:
+        if ext in ZIP_TYPES:
             try:
                 with zipfile.ZipFile(src) as z:
                     total = sum(i.file_size for i in z.infolist())
@@ -1009,14 +1012,51 @@ class Worker:
             except Exception:
                 log.exception("Could not restore index for %s", r["id"])
 
+    def copies_of(self, row, coll):
+        return [root / rel for root, rel in ((self.shares, row["beside_path"]), (self.lib_of(coll), row["library_path"])) if rel]
+
+    def edited(self, row, coll):
+        """A person changed one of the copies DocWeb made."""
+        return any(p.is_file() and sha256_file(p) != row["out_sha256"] for p in self.copies_of(row, coll))
+
+    def half_written(self, row):
+        """A writing stopped after the first copy, so the old text is no longer whole. Also when nobody can tell."""
+        again = self.reg.get_state(f"again:{row['id']}") or {}
+        try:
+            return again.get("new", row["out_sha256"]) != row["out_sha256"] and any(
+                Path(p).is_file() and sha256_file(Path(p)) == again["new"] for p in again["places"])
+        except OSError:
+            return True
+
+    def old_text_stays(self, row, why=None):
+        """A document that is read once more only because of an update keeps what it has, if a person edited the copy or
+        the new reading failed. Without why: only look whether it is such a document."""
+        again = row["status"] != "queued_force" and self.reg.get_state(f"again:{row['id']}")
+        if not again or again["sha256"] != row["sha256"]:
+            return False
+        if why:
+            self.reg.update_id(row["id"], status=again["status"], attempts=0, last_error=None)
+            self.reg.forget_state(f"again:{row['id']}")
+            self.reg.event("read_again", f"{row['rel_path']}: {why}, the old text stays", "WARNING", row["collection"], row["id"])
+        return True
+
     def finish(self, row, coll, src, beside, lib, result):
         if self.source_changed(row, src) or self.library_away(coll):      # stays in the queue
+            return
+        if self.old_text_stays(row) and not self.half_written(row) and self.edited(row, coll):
+            self.old_text_stays(row, "a person edited the text copy")
             return
         status = "success_with_warnings" if result["warnings"] else "success"
         data = render(self.cfg, coll, row["share_rel"], src, row["sha256"], row["size"], row["mtime"],
                       result, status, self.tools)
         self.reg.set_state(f"pending:{row['id']}", row["sha256"])
         out_sha = sha256_bytes(data)
+        if self.old_text_stays(row):
+            if self.half_written(row):         # the old text is no longer whole, so this is an ordinary document now
+                self.reg.forget_state(f"again:{row['id']}")
+            else:
+                self.reg.set_state(f"again:{row['id']}", {
+                    **self.reg.get_state(f"again:{row['id']}"), "new": out_sha, "places": [str(beside), str(lib)]})
         beside_rel = None
         if coll.get("beside", True):
             if exists_exact(beside) and not is_ftc_file(beside) and row["status"] != "queued_force":
@@ -1024,6 +1064,7 @@ class Worker:
             known = self.written(row, "beside_path", beside.relative_to(self.shares))
             self.keep_version(coll, row, beside, known)
             self.write_copy(coll, row, beside, data, self.src_of(coll, row["rel_path"])[0], known)
+            self.reg.forget_state(f"again:{row['id']}")        # half_written is only for a stop between these two lines
             beside_rel = beside.relative_to(self.cfg["shares_root"]).as_posix()
         lib_rel = None
         if coll.get("library", True):
@@ -1038,6 +1079,7 @@ class Worker:
                            beside_path=beside_rel, library_path=lib_rel, output_origin="ftc",
                            duration=result.get("duration"), last_success=iso(), last_error=None,
                            next_try=None, duplicate_of=dups[0]["id"] if dups else None)
+        self.reg.forget_state(f"again:{row['id']}")
         self.publish_index(coll, row, [(p["n"], p["plain"]) for p in result["pages"]])
         self.reg.event("converted", f"{row['rel_path']} ({status}, {result.get('duration')} s)",
                        collection=coll["name"], file_id=row["id"])
@@ -1072,20 +1114,36 @@ class Worker:
                            beside_path=beside.relative_to(self.cfg["shares_root"]).as_posix(),
                            library_path=lib_rel, out_sha256=sha256_bytes(data), last_success=iso())
         self.publish_index(coll, row, pages_from_markdown(text))
+        self.reg.forget_state(f"again:{row['id']}")
         self.reg.event("kept_existing", row["rel_path"], collection=coll["name"], file_id=row["id"])
 
-    def fail(self, row, exc):
-        new = self.reg.con.execute("SELECT sha256 FROM files WHERE id=?", (row["id"],)).fetchone()
+    def note_error(self, exc, **facts):
+        return errorlog.record(self.state_dir / "logs", "worker", exc, **facts)
+
+    def fail(self, row, exc, step="convert"):
+        new = self.reg.con.execute("SELECT sha256, status FROM files WHERE id=?", (row["id"],)).fetchone()
         if new and new["sha256"] != row["sha256"]:          # the reading found a newer version meanwhile, which waits already
+            return
+        if new and new["status"] in DONE_STATES and row["status"] not in DONE_STATES:   # copies and register are written, search follows by itself
+            self.note_error(exc, step=step, collection=row["collection"], document=row["id"], path=row["rel_path"])
             return
         if isinstance(exc, (TmpFull, output.LibraryAway)):          # waiting is not a failed try: same status, taken again by the next batch
             self.reg.update_id(row["id"], last_error=str(exc))
             return
         attempts = (row["attempts"] or 0) + 1
+        if isinstance(exc, ex.ExtractionError) and exc.status == "deferred":
+            self.reg.update_id(row["id"], status="deferred", last_error=str(exc))
+            return
+        final = isinstance(exc, ex.ExtractionError) or attempts >= int(self.cfg["max_attempts"])
+        at = self.running.get(row["id"], {})
+        self.note_error(exc, step=step, collection=row["collection"], document=row["id"], path=row["rel_path"], type=row["ext"],
+                        size=row["size"], engine=SUPPORTED.get(row["ext"]), page=at.get("page"), pages=at.get("pages") or row["pages"],
+                        since=at.get("since"), attempt=attempts, limits={k: self.cfg.get(k) for k in (
+                            "max_attempts", "per_file_timeout", "per_document_timeout", "max_file_mb", "max_unzipped_mb", "workers")},
+                        next="given up" if final else "tried again later")
+        if final and not self.half_written(row) and self.old_text_stays(row, f"could not be read again ({str(exc)[:300]})"):
+            return
         if isinstance(exc, ex.ExtractionError):
-            if exc.status == "deferred":
-                self.reg.update_id(row["id"], status="deferred", last_error=str(exc))
-                return
             self.reg.update_id(row["id"], status=exc.status, last_error=str(exc), attempts=attempts)
             self.reg.event(exc.status, f"{row['rel_path']}: {exc}", "WARNING", row["collection"], row["id"])
             return
@@ -1194,17 +1252,25 @@ class Worker:
                         if self.source_changed(row, src):
                             continue
                     except Exception as e:      # noqa: BLE001
-                        self.fail(row, e)
+                        self.fail(row, e, "plan the copy")
                         continue
                     if not src.exists():
                         continue
                     if self.pause_requested():
                         break
+                    try:
+                        if self.old_text_stays(row) and not self.half_written(row) and self.edited(row, coll):
+                            self.old_text_stays(row, "a person edited the text copy")
+                            done += 1
+                            continue
+                    except Exception as e:      # noqa: BLE001
+                        self.fail(row, e, "look at the text copy")
+                        continue
                     if coll.get("beside", True) and beside.exists() and not is_ftc_file(beside) and not force:
                         try:
                             self.adopt_manual(row, coll, beside, lib)
                         except Exception as e:
-                            self.fail(row, e)
+                            self.fail(row, e, "take over a hand-made copy")
                         done += 1
                         self.changed += 1
                         continue
@@ -1223,11 +1289,13 @@ class Worker:
                         yield True
                 for fut in finished:
                     row, coll, src, beside, lib = futures.pop(fut)
+                    step = "read the document"
                     try:
                         result = fut.result()
+                        step = "write the copies and the search index"
                         self.finish(row, coll, src, beside, lib, result)
                     except Exception as e:      # noqa: BLE001 - every failure is recorded, never fatal
-                        self.fail(row, e)
+                        self.fail(row, e, step)
                     self.running.pop(row["id"], None)
                     self.moved = iso()
                     done += 1
@@ -1272,11 +1340,13 @@ class Worker:
                         log.warning("Cannot check unfinished file %s: %s", path, e)
         self.reg.set_state("unfinished", found)
 
-    def requeue(self, row, state):
+    def requeue(self, row, state, again=False):
         """Queue one register row again. Deleted, detached and excluded documents are left alone."""
         coll = row and next((x for x in self.collections() if x["name"] == row["collection"]), None)
         if not coll or row["status"] in ("orphan", "detached") or self.excluded(coll, row["rel_path"]):
             return False
+        if not again:
+            self.reg.forget_state(f"again:{row['id']}")
         self.reg.update_id(row["id"], status=state, attempts=0)
         return True
 
@@ -1331,6 +1401,7 @@ class Worker:
                 status = "done"
             except Exception as e:      # noqa: BLE001
                 result, status = f"error: {e}", "error"
+                self.note_error(e, step=f"request {c['command']}", next="request ended")
             self.ctl.execute("UPDATE commands SET status=?, handled=?, result=? WHERE id=?",
                              (status, iso(), str(result)[:1000], c["id"]))
             self.ctl.commit()
@@ -1705,6 +1776,7 @@ class Worker:
             except Exception as e:      # noqa: BLE001
                 self.reg.event("scan_error", f"{c['name']}: {e}", "ERROR", c["name"])
                 log.exception("scan failed for %s", c["name"])
+                self.note_error(e, step="read the folders", collection=c["name"], next="tried again at the next scan")
         return True
 
     def run_once(self, only_new=False):
@@ -1736,6 +1808,42 @@ class Worker:
         self._stops = min(self._stops + 1, 12) if whole is False else 0
         self.reg.set_state("next_scan", 0 if whole is False else time.time() + 60 * int(self.cfg["scan_minutes"]))
 
+    # Types whose text got better in this version, and the version. Raise it only when old copies should be read again.
+    READ_AGAIN = "1.15.0", (".docx", ".xlsx", ".xlsm", ".xls", ".pptx"), (".doc", ".ppt")
+
+    def read_again(self):
+        """Once after an update: queue the copies this version reads better, and types it could not read before.
+        Copies made by hand or edited by a person are left alone. The old text stays in search until the new one is there."""
+        version, better, new = self.READ_AGAIN
+        if self.reg.get_state("read_again") == version:
+            return
+        marks = ",".join("?" * len(better)), ",".join("?" * len(new))
+        rows = self.reg.con.execute(
+            "SELECT id FROM files WHERE output_origin='ftc' AND status IN ('success','success_with_warnings')"
+            f" AND processor!=? AND ext IN ({marks[0]}) OR status='unsupported' AND ext IN ({marks[1]})",
+            (f"ftc {VERSION}", *better, *new)).fetchall()
+        count = edited = 0
+        for r in rows:
+            self.pulse()
+            row = self.reg.con.execute("SELECT * FROM files WHERE id=?", (r["id"],)).fetchone()
+            coll = self.coll(row["collection"])
+            if coll is None:
+                continue
+            old = row["status"] != "unsupported"
+            try:
+                if old and self.edited(row, coll):
+                    edited += 1
+                    continue
+            except (OSError, UnsafePath) as e:          # looked at again before anything is written
+                log.warning("text copy not checked yet: %s", e)
+            if old:            # first, so that a stop in between loses nothing
+                self.reg.set_state(f"again:{row['id']}", {"sha256": row["sha256"], "status": row["status"]})
+            count += self.requeue(row, "queued", again=old)
+        self.reg.set_state("read_again", version)
+        if count or edited:
+            self.reg.event("read_again", f"{count} documents are read once more, because DocWeb {VERSION} finds more in them"
+                           + (f". {edited} with an edited text copy are left alone" if edited else ""))
+
     def loop(self):
         self.looping = True
         self.step("idle")          # what the last run was doing is over
@@ -1749,6 +1857,7 @@ class Worker:
         write_readme(self.cfg)
         self.unfinished()
         self.replay_pending()
+        self.read_again()
         started = False
         while True:
             try:
@@ -1777,8 +1886,9 @@ class Worker:
                         self.refresh_catalogs()
                     self.reg.set_state("last_cycle", iso())
                 self.daily_report()
-            except Exception:      # noqa: BLE001 - the loop must survive anything
+            except Exception as e:      # noqa: BLE001 - the loop must survive anything
                 log.exception("worker loop error")
+                self.note_error(e, step=self.phase, next="goes on after 20 seconds")
             self.step("idle")
             time.sleep(20)
 

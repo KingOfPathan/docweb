@@ -30,18 +30,62 @@ x-portals:                        # the button on the app page in TrueNAS
     host: NAS-ADDRESS
     port: 8095
     path: /
+  - name: Project page
+    scheme: https
+    host: github.com
+    port: 443
+    path: /KingOfPathan/docweb
 x-notes: |                        # shown on the app page in TrueNAS. The long line is the logo itself.
   ![DocWeb](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4OCIgaGVpZ2h0PSI4OCIgdmlld0JveD0iLTIuNTAwIC0yLjUwMCAyOSAyOSI+PHJlY3QgeD0iLTIuNTAwIiB5PSItMi41MDAiIHdpZHRoPSIyOSIgaGVpZ2h0PSIyOSIgcng9IjYiIGZpbGw9IiMxYTJmNzQiLz48ZyBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMS4xMDAiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+PHBhdGggc3Ryb2tlLXdpZHRoPSIuNyIgZD0iTTEyIDEyTDEyIDEuNE0xMiAxMkwxOS41IDQuNU0xMiAxMkwyMi42IDEyTTEyIDEyTDE5LjUgMTkuNU0xMiAxMkwxMiAyMi42TTEyIDEyTDQuNSAxOS41TTEyIDEyTDEuNCAxMk0xMiAxMkw0LjUgNC41TTEyIDNRMTMuOTcgNy4yNCAxOC4zNiA1LjY0TTE4LjM2IDUuNjRRMTYuNzYgMTAuMDMgMjEgMTJNMjEgMTJRMTYuNzYgMTMuOTcgMTguMzYgMTguMzZNMTguMzYgMTguMzZRMTMuOTcgMTYuNzYgMTIgMjFNMTIgMjFRMTAuMDMgMTYuNzYgNS42NCAxOC4zNk01LjY0IDE4LjM2UTcuMjQgMTMuOTcgMyAxMk0zIDEyUTcuMjQgMTAuMDMgNS42NCA1LjY0TTUuNjQgNS42NFExMC4wMyA3LjI0IDEyIDNNMTIgNlExMy4zMiA4LjgyIDE2LjI0IDcuNzZNMTYuMjQgNy43NlExNS4xOCAxMC42OCAxOCAxMk0xOCAxMlExNS4xOCAxMy4zMiAxNi4yNCAxNi4yNE0xNi4yNCAxNi4yNFExMy4zMiAxNS4xOCAxMiAxOE0xMiAxOFExMC42OCAxNS4xOCA3Ljc2IDE2LjI0TTcuNzYgMTYuMjRROC44MiAxMy4zMiA2IDEyTTYgMTJROC44MiAxMC42OCA3Ljc2IDcuNzZNNy43NiA3Ljc2UTEwLjY4IDguODIgMTIgNk0xMiA4LjlRMTIuNjggMTAuMzYgMTQuMTkgOS44MU0xNC4xOSA5LjgxUTEzLjY0IDExLjMyIDE1LjEgMTJNMTUuMSAxMlExMy42NCAxMi42OCAxNC4xOSAxNC4xOU0xNC4xOSAxNC4xOVExMi42OCAxMy42NCAxMiAxNS4xTTEyIDE1LjFRMTEuMzIgMTMuNjQgOS44MSAxNC4xOU05LjgxIDE0LjE5UTEwLjM2IDEyLjY4IDguOSAxMk04LjkgMTJRMTAuMzYgMTEuMzIgOS44MSA5LjgxTTkuODEgOS44MVExMS4zMiAxMC4zNiAxMiA4LjkiLz48ZyBmaWxsPSIjZmNkMzRkIiBzdHJva2U9Im5vbmUiPjxjaXJjbGUgY3g9IjE4LjM2IiBjeT0iNS42NCIgcj0iMS41Ii8+PGNpcmNsZSBjeD0iMTYuMjQiIGN5PSIxNi4yNCIgcj0iMS41Ii8+PGNpcmNsZSBjeD0iNiIgY3k9IjEyIiByPSIxLjUiLz48L2c+PC9nPjwvc3ZnPg==)
 
   ## DocWeb
 
-  Text copies and search.
+  Search your documents and scans offline.
 
   **[Open DocWeb](https://NAS-ADDRESS:8095/)** (office network only)
 
-  Settings and data: `/mnt/POOL/apps/docweb`. Text copies: `/mnt/POOL/TextLibrary`.
+  Check the NAS address before accepting the certificate warning. Find the setup code in **Workloads**, **docweb-web**, **View Logs**.
 
-  **To uninstall:** press Stop, then Delete, on this page. Your documents, the text copies and the settings stay.
+  ### Access and risks
+
+  DocWeb can reach the whole share folder or just the folders you listed, plus its settings and library. Share permissions do not limit this access.
+
+  Both parts run as root to work across folders without changing their permissions. They keep only the rights listed below.
+
+  ### Worker
+
+  The worker has no network. It can change files throughout the writable folders you give it. Keep backups.
+
+  - `DAC_OVERRIDE` lets it write copies beside originals even when folder permissions block writing.
+  - `DAC_READ_SEARCH` lets it open folders and read documents even when permissions block reading.
+  - `FOWNER` lets it rename and replace its copies in folders owned by others.
+
+  ### Web page
+
+  The web page serves HTTPS on the chosen NAS address. Never forward the port on your router.
+  It can only read documents and the library. It can write to the control folder.
+
+  - `DAC_READ_SEARCH` lets it read originals and copies even when permissions block reading.
+
+  ### Settings and copies
+
+  Settings are in `/mnt/POOL/apps/docweb`. The Text Library is in `/mnt/POOL/TextLibrary`.
+  By default DocWeb saves a text copy beside each original and another in the library.
+
+  ### Version and updates
+
+  TrueNAS always shows 1.0.0 for YAML apps. Open **System** in DocWeb for the real version.
+  Back up first. Update only to a version on the project's **Releases** page.
+  In TrueNAS 25.10 click the app name in **Apps**. Leave its box unticked.
+  In **Application Info** open the three dots and choose **Update**. The window says "Only image(s) will be updated".
+
+  ### Uninstall
+
+  Press **Stop**, wait for DocWeb to stop, then press **Delete**. Your documents, the text copies and the settings stay.
+
+  ### Help and bug reports
+
+  Open **Project page** for `docs/INSTALL.md` and **Issues**. Remove private details before reporting a bug. Report security problems privately under **Security**.
 
 x-hardening: &hardening
   init: true          # a small init process reaps helper processes that a stopped tool left behind

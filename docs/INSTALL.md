@@ -17,7 +17,7 @@ DocWeb needs a machine with a normal Intel or AMD processor (amd64, arm64 is not
 
 DocWeb gets access to `/mnt`, so technically to every pool and folder on this NAS, whatever the share permissions say. It needs this so that you can choose folders by clicking and never edit this file. It reads documents only in folders you choose, and writes only text copies and its own files. The part that writes has no network. The data of other apps under `/mnt/.ix-apps` is hidden from it, but app data in ordinary folders is not. If that is too much, use `install-limited.yaml`.
 
-The normal installation listens on port 8095 on every NAS address. Keep it on a trusted network. This route has not yet been tried on a real TrueNAS. The limited way below runs on TrueNAS 25.10. You type no commands. Nothing here changes your documents.
+The normal installation listens on port 8095 on every NAS address. Keep it on a trusted network. This route has not yet been tried on a real TrueNAS. The limited way below and the update by button run on TrueNAS 25.10. You type no commands. Nothing here changes your documents.
 
 **Words you will meet**
 
@@ -150,10 +150,12 @@ Repeat A1 to A3 through the code. Under **DocWeb was here before**, select **Use
 
 Use this procedure only for the YAML installation. The host tool in B has a separate history and recovery procedure.
 
-The line `x-image` ends with `:stable`. That name always points to the newest version. TrueNAS compares it now and then with the image the app runs, and when they differ, **Apps** shows **Update available** next to **docweb**.
+The line `x-image` ends with `:stable`. TrueNAS checks for updates about once a day. Look for **Update available** beside **docweb** in **Apps**. Update only to a version listed on the project's [Releases page](https://github.com/KingOfPathan/docweb/releases).
+
+TrueNAS always shows 1.0.0 for apps installed from YAML. Open **System** inside DocWeb to see the real version.
 
 1. Keep the installed YAML and record the running version. Take a snapshot of the DocWeb folder and back up the live `setup` volume if present. Keep the existing mounts and volume during updates. Check separately that your backups include the Docker volume.
-2. In **Apps**, select **docweb** and press **Update**. TrueNAS downloads the new image and starts both services again.
+2. In TrueNAS 25.10 open **Apps** and click the name **docweb**. Do not tick its box. In **Application Info** open the three dots and choose **Update**. Check that the window says "Only image(s) will be updated". Confirm to download the new image and restart both services.
 3. The worker saves settings, register, search and control data before the web service opens. **System** shows the backup name and progress. **Pending** means copying, **Complete** means the inventory is ready and **Healthy** means the worker has reported. A restart resumes the same attempt. Check the version and try a search.
 
 **To stay on one version**, write its number instead of `stable`, using a compatible image, with **Edit**. Then no update is offered. Write `stable` again to follow new versions.
@@ -187,7 +189,8 @@ For the normal installation there is no address in the YAML. The certificate sta
 | An error about YAML, or Save does nothing | A space or quotation mark may be missing. Repeat A1, step 3. Paste the full text again |
 | `denied` or `unauthorized` while downloading | The image is private, and the sign in is missing, has ended or is wrong. See the start of A2 |
 | `not found` or `manifest unknown` | The name or number in the line `x-image` is wrong. `stable` exists from version 1.11.0 on |
-| No **Update available** for a new version | TrueNAS checks only now and then. For a private image the sign in of A2 must still be valid |
+| **No options** | Ticking the box opens the update window for several apps. Cancel, untick the box and click the name **docweb**. In **Application Info** open the three dots and choose **Update**. |
+| No **Update available** for a new version | Wait a day. Make sure **Check for Docker image updates** is on in the Apps settings. For a private image check that the sign in from A2 is still valid. To check sooner, you can run `sudo midclt -t 600 call app.image.op.check_update` in the TrueNAS shell, then reload **Apps**. This only checks and installs nothing. This internal TrueNAS command worked on 25.10.9. Other versions may lack it. |
 | `port is already allocated` or `address already in use` | See A1 step 3 or choose a free **Port** in the limited form. Use that port in the browser |
 | `cannot assign requested address` | For limited access check **Address of the NAS** against the TrueNAS address bar. Make and paste the text again |
 | The app stops again, and the log of **docweb-worker** says `FTC_ADDRESS must be the address of the NAS` | Write only the number there, without `https://` and without `/` |
@@ -248,7 +251,7 @@ chmod 0700 "$DATA"/control "$DATA"/certs && chmod 0750 "$DATA"/config "$DATA"/re
 openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes -keyout "$DATA/certs/docweb.key" -out "$DATA/certs/docweb.crt" \
   -subj "/CN=docweb.local" -addext "subjectAltName=IP:$ADDRESS"
 chmod 0600 "$DATA/certs/docweb.key"
-docker build -t docweb:1.14.0 .
+docker build -t docweb:1.15.0 .
 ```
 
 The browser warns about this certificate until you add `docweb.crt` to the trusted certificates of your computers.

@@ -2,8 +2,8 @@
 
 Standard library only (no web framework, no external scripts, fonts or CDNs), so it keeps working
 offline and is not affected by third-party package updates. The web container has read-only
-access to the register, library and shares. Its only writes go to the control database
-(users, sessions, commands, audit trail).
+access to the register, library and shares. Its only writes go to the folder of the control database
+(users, sessions, commands, audit trail) and its own error log beside it.
 """
 import datetime
 import functools
@@ -17,15 +17,17 @@ import re
 import secrets
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import errorlog
 from .common import UnsafeFile, open_regular, regular_bytes
-from .common import (ASCII_DIGITS, HARAKAT_RE, OUT_SUFFIX, SKIP_DIRS, SKIP_FILE_PREFIXES, SUPPORTED, UNSUPPORTED, VERSION,
-                     clean_path,
+from .common import (ASCII_DIGITS, HARAKAT_RE, OUT_SUFFIX, SKIP_DIRS, SKIP_FILE_PREFIXES, SUPPORTED, TYPE_GROUPS, UNSUPPORTED, VERSION,
+                     clean_path, file_types,
                      collection_for_yaml, config_errors, config_path, contained, is_text, iso, load_config, read_place, setup_dir,
                      library_clash, library_places, normalise_for_search, on_mount, own_ids, inside_own, is_own, smb_path,
                      source_for_rel, validate_collections, stop_cleanly)
@@ -37,6 +39,7 @@ from .relations import Finder
 SESSION_HOURS = 12
 FAILED = {}          # "ip:<addr>" or "user:<name>" -> (count, first_ts) for login throttling
 FAILED_MAX = 10000   # kept in memory: past this, expired entries go, then the oldest
+ZIP_LOCK = threading.Lock()
 FAILED_LOCK = threading.Lock()      # the page answers in many threads at once
 TLS = False          # True only once the socket really speaks TLS
 DUMMY_HASH = None
@@ -240,7 +243,7 @@ def bar(counts):
 
 
 FILE_KIND = {".pdf": "pdf", ".docx": "word", ".odt": "word", ".rtf": "word", ".doc": "word", ".xlsx": "grid", ".xls": "grid",
-             ".xlsb": "grid", ".pptx": "slides", ".ppt": "slides", ".eml": "mail", ".msg": "mail", ".html": "web", ".htm": "web",
+             ".xlsm": "grid", ".xlsb": "grid", ".pptx": "slides", ".ppt": "slides", ".eml": "mail", ".msg": "mail", ".html": "web", ".htm": "web",
              ".jpg": "image", ".jpeg": "image", ".png": "image", ".tif": "image", ".tiff": "image",
              ".bmp": "image", ".webp": "image", ".gif": "image", ".jfif": "image", ".jp2": "image"}
 
@@ -299,6 +302,21 @@ def update_rows():
 
 def check(name, label, on):
     return f"<label class='check'><input type='checkbox' name='{name}' value='1'{' checked' if on else ''}> {label}</label>"
+
+
+def type_field(value):
+    """One field to type file types in, or to pick one from the list."""
+    names = list(dict.fromkeys(["pdf", "word", "excel", "powerpoint", "image", "email", *(e[1:] for e in SUPPORTED)]))
+    return (f"<label>File type<input name='type' list='types' value='{E(value)}' placeholder='All types' autocomplete='off' autocapitalize='off'"
+            " spellcheck='false'></label><datalist id='types'>" + "".join(f"<option value='{n}'></option>" for n in names) + "</datalist>")
+
+
+def type_error(wrong):
+    """What to tell a person who typed a file type that finds nothing."""
+    text = "".join(f"DocWeb does not read {E(w)} files. " if "." + w.lstrip("*.") in UNSUPPORTED else f"DocWeb does not know the file type {E(w[:40])}. "
+                   for w in wrong[:5])
+    return (f"<p class='note warn' role='alert'>{text}Write an ending such as pdf or docx, several with a comma between them, or one of the words "
+            f"{', '.join(n for n in TYPE_GROUPS if '.' + n not in SUPPORTED)}. Leave the field empty to look in all documents.</p>")
 
 
 def copy_button(text, label="Copy"):
@@ -419,6 +437,24 @@ def survey(base, seconds=2.0):
     return out
 
 
+def note_error(exc, step, hide=(), **facts):
+    """Write an error of the web page down. The log gets the number and the place, never what was typed."""
+    folder = errorlog.web_place(APP.state) if APP else None
+    if folder is None:
+        return "-"
+    number = errorlog.record(folder, "web", exc, hide, step=step, next="shown to the user", **facts)
+    web_log(f"ERROR {number} {type(exc).__name__} on {step}")
+    print(f"web error {number} {type(exc).__name__} on {step}", file=sys.stderr, flush=True)
+    return number
+
+
+def web_log(line):
+    try:
+        errorlog.append(errorlog.web_place(APP.state) / "web.log", f"{iso()} {line}")
+    except OSError as e:
+        print(f"web.log cannot be written: {e}", file=sys.stderr, flush=True)
+
+
 class App:
     def __init__(self):
         self.cfg = load_config()
@@ -455,7 +491,50 @@ class App:
 APP = None
 GATE = None            # answers everything until DocWeb is set up and its worker runs (ftc/setup.py)
 SETUP_CODE = None      # set while there is no user. Shown only in the log
-ADMIN_ONLY = {"/live", "/admin", "/reports", "/report", "/folders", "/folders/add", "/folders/place"}     # these cover every collection
+# these cover every collection
+ADMIN_ONLY = {"/live", "/admin", "/reports", "/report", "/folders", "/folders/add", "/folders/place", "/errorlog", "/whats-new"}
+PROJECT = "https://github.com/KingOfPathan/docweb"
+CHANGELOG = Path(__file__).parents[1] / "CHANGELOG.md"
+
+
+def changelog_html():
+    try:
+        notes = html.escape(CHANGELOG.read_text(encoding="utf8"))
+    except OSError:
+        return "<p>The release notes are unavailable.</p>"
+
+    def link(m):
+        label, url = m.groups()
+        return f"<a href='{url}'>{label}</a>" if url.startswith(("https://", "#")) else label
+
+    out = []
+    releases = re.split(r"^## ", notes, flags=re.M)[1:]
+    if not any(r.split()[0] == VERSION for r in releases if r.strip()):
+        out.append(f"<h2>{VERSION} <small>This version</small></h2><p>No release notes yet.</p>")
+    for i, release in enumerate(releases):
+        if i == 5:
+            out.append("<details><summary>Older versions</summary>")
+        title, _, body = release.partition("\n")
+        mark = " <small>This version</small>" if title.split(" ")[0] == VERSION else ""
+        out.append(f"<h2>{title}{mark}</h2>")
+        depth = 0
+        for line in body.splitlines() + [""]:
+            item = re.match(r"( *)- ", line)
+            level = min(depth + 1, len(item[1]) // 2 + 1) if item else 0
+            if level < depth:
+                out.append("</li></ul>" * (depth - level))
+            if item:
+                out.append("<ul><li>" if level > depth else "</li><li>")
+                line = line[item.end():]
+            depth = level
+            if line.strip():
+                line = re.sub(r"\[([^]]+)\]\(([^)]+)\)", link, line)
+                line = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", line)
+                line = re.sub(r"`([^`]+)`", r"<code>\1</code>", line)
+                out.append(line if item else f"<p>{line}</p>")
+    if len(releases) > 5:
+        out.append("</details>")
+    return "".join(out)
 
 
 def copy_slice(path, want=None, part=0):
@@ -624,7 +703,7 @@ class Handler(BaseHTTPRequestHandler):
         if s["role"] == "admin":
             links += [("/folders", "add", "Folders"), ("/admin", "gear", "System")]
         here = "/" + urllib.parse.urlparse(self.path).path.strip("/").split("/")[0]
-        here = {"/doc": "/documents", "/report": "/admin", "/reports": "/admin", "/live": "/admin"}.get(here, here)
+        here = {"/doc": "/documents", "/report": "/admin", "/reports": "/admin", "/live": "/admin", "/whats-new": "/admin"}.get(here, here)
         nav = "".join(f"<a href='{u}'{' aria-current=page' if u == here else ''}>{icon(i)}<span>{t}</span></a>" for u, i, t in links)
         find = "" if hero or here == "/search" else (
             "<header class='head'><form class='find' action='/search' role='search'>" + icon("search") +
@@ -693,7 +772,8 @@ class Handler(BaseHTTPRequestHandler):
         routes = {"/": self.dashboard, "/live": self.live_page, "/documents": self.documents, "/doc": self.doc, "/text": self.text,
                   "/original": self.original, "/search": self.search, "/problems": self.problems,
                   "/reports": self.reports, "/connections": self.connections, "/report": self.report, "/admin": self.admin,
-                  "/folders": self.folders, "/folders/add": self.folder_add, "/folders/place": self.folder_place, "/suggest": self.suggest}
+                  "/folders": self.folders, "/folders/add": self.folder_add, "/folders/place": self.folder_place, "/suggest": self.suggest, "/errorlog": self.error_log,
+                  "/whats-new": self.whats_new}
         fn = routes.get(url.path)
         if not fn:
             return self.problem_page(s, "Page not found", "This address does not exist.", "/", 404)
@@ -706,23 +786,22 @@ class Handler(BaseHTTPRequestHandler):
         except (NotPermitted, UnsafeFile, ValueError, OverflowError):
             self.problem_page(s, "Not found", "This does not exist, or your account cannot open it.", "/", 404)
         except Exception as e:      # noqa: BLE001 - details go to the log, not to the browser
-            import logging
-            logging.getLogger("ftc").exception("web error on %s", url.path)
-            self.problem_page(s, "Something went wrong", "The error was logged. Try again, or tell your administrator.", "/", 500)
+            number = note_error(e, url.path, q.values())
+            self.problem_page(s, "Something went wrong", f"The error was logged with the number {number}. Try again, or tell your administrator"
+                              " this number.", "/", 500)
 
     def do_POST(self):
         try:
             self.post()
         except (ConnectionError, TimeoutError):
             self.close_connection = True
-        except Exception:      # noqa: BLE001 - details go to the log, not to the browser
-            import logging
-            logging.getLogger("ftc").exception("web error on a form")
-            self.send("Something went wrong. The error was logged.", 500, "text/plain")
+        except Exception as e:      # noqa: BLE001 - details go to the log, not to the browser
+            number = note_error(e, "the form " + urllib.parse.urlparse(self.path).path, getattr(self, "sent", {}).values())
+            self.send(f"Something went wrong. The error was logged with the number {number}.", 500, "text/plain")
 
     def post(self):
         url = urllib.parse.urlparse(self.path)
-        f = self.form()
+        f = self.sent = self.form()
         if gate := GATE:
             return gate.post(self, url, f)
         APP.reload()
@@ -1015,7 +1094,9 @@ class Handler(BaseHTTPRequestHandler):
         folder = q.get("folder", "").strip("/") if coll else ""
         status, name_filter = q.get("status", ""), q.get("name", "").strip()
         page_no = max(1, int(q.get("p", "1") or 1))
-        filtered = any(q.get(k) for k in ("name", "status", "ocr", "arabic"))
+        kind = q.get("type", "").strip(" ,;")
+        types, wrong = file_types(kind)
+        filtered = bool(kind) or any(q.get(k) for k in ("name", "status", "ocr", "arabic"))
         body, rows, tiles = [], [], ""
         if not coll and not filtered:
             tiles = "".join(f"<li><a class='tile {self.colour(n)}' href='/documents?collection={q_(n)}'>{icon('folder')}<b>{E(n)}</b>"
@@ -1036,6 +1117,8 @@ class Handler(BaseHTTPRequestHandler):
             if name_filter:
                 want = name_words(name_filter)
                 rows = [r for r in rows if want and all(w in name_key(r["rel_path"]) for w in want)]
+            if kind:
+                rows = [r for r in rows if r["rel_path"].lower().endswith(types) and not wrong]
             start = folder + "/" if folder else ""
             rows = [r for r in rows if r["rel_path"].startswith(start)]
             if not filtered:
@@ -1056,7 +1139,7 @@ class Handler(BaseHTTPRequestHandler):
         back = f"/documents?collection={q_(coll)}&amp;folder={q_(folder)}" if coll else "/documents"
         clear = f"<a href='{back}'>Clear</a>" if filtered else ""
         body.append(f"<form class='filters'>{hidden}<label class='wide'>File name contains"
-                    f"<input name='name' type='search' value='{E(name_filter)}' placeholder='In {E(place)}'></label>"
+                    f"<input name='name' type='search' value='{E(name_filter)}' placeholder='In {E(place)}'></label>{type_field(kind)}"
                     f"<label>State<select name='status'><option value=''>Any</option>{sopts}</select></label><label>Order by<select name='sort'>{order}</select></label>"
                     f"{check('ocr', 'Scanned', q.get('ocr'))}{check('arabic', 'Has Arabic', q.get('arabic'))}<button>Show</button>{clear}</form>")
         if tiles:
@@ -1066,8 +1149,10 @@ class Handler(BaseHTTPRequestHandler):
                 f"<tr><td>{self.row_link(r)}</td><td class='num' data-l='Pages'>{r['pages'] or ''}</td>"
                 f"<td class='num' data-l='Changed'>{iso(r['mtime'])[:10] if r['mtime'] else ''}</td><td>{'' if r['status'] in ('success', 'skipped_existing') else pill(r['status'])}</td></tr>"
                 for r in rows[(page_no - 1) * 100:page_no * 100]], ""))
+        elif wrong:
+            body.append(type_error(wrong))
         elif not tiles:
-            body.append("<p class='empty'>" + ("No file name or state matches. Clear the filter, or search inside the documents instead."
+            body.append("<p class='empty'>" + ("No file name, type or state matches. Clear the filter, or search inside the documents instead."
                                                 if filtered else "Nothing here yet.") + "</p>")
         links = "".join(f"<a class='button' href='/documents?{E(urllib.parse.urlencode(dict(q, p=str(n))))}'>{t}</a>"
                         for n, t, on in ((page_no - 1, "Previous", page_no > 1), (page_no + 1, "Next", found > page_no * 100)) if on)
@@ -1223,9 +1308,8 @@ class Handler(BaseHTTPRequestHandler):
         """Never the reason a document cannot be read: a failure here is logged and the list stays empty."""
         try:
             return self.finder(s).related(r, text)
-        except Exception:      # noqa: BLE001
-            import logging
-            logging.getLogger("ftc").exception("relations of %s", r["id"])
+        except Exception as e:      # noqa: BLE001
+            note_error(e, "connections of a document", document=r["id"])
             return []
 
     def relation_item(self, x):
@@ -1338,20 +1422,26 @@ class Handler(BaseHTTPRequestHandler):
         """The last searches of this person, to run again."""
         rows = APP.control().execute("SELECT detail FROM audit WHERE username=? AND action='search' GROUP BY detail"
                                      " ORDER BY MAX(id) DESC LIMIT 5", (s["username"],)).fetchall()
-        links = "".join(f"<a href='/search?q={q_(r['detail'])}' dir='auto'>{E(r['detail'][:60])}</a>" for r in rows)
+        links = ""
+        for r in rows:
+            query, _, kind = r["detail"].partition("\n")
+            links += (f"<a href='/search?q={q_(query)}{'&amp;type=' + q_(kind) if kind else ''}' dir='auto'>"
+                      f"{E(query[:60])}{' (' + E(kind[:30]) + ')' if kind else ''}</a>")
         return f"<nav class='recent' aria-label='Your last searches'><span>Your last searches</span>{links}</nav>" if links else ""
 
-    def named(self, names, query):
+    def named(self, names, query, types=()):
         """Documents whose file name holds every word. 1/2022 also finds 1-2022, as a file name cannot hold a slash."""
         want = name_words(query)
         return [r for r in self.ready_rows(APP.register(), names, "ORDER BY rel_path")
-                if want and all(w in name_key(r["rel_path"].rsplit("/", 1)[-1]) for w in want)]
+                if want and all(w in name_key(r["rel_path"].rsplit("/", 1)[-1]) for w in want)
+                and (not types or r["rel_path"].lower().endswith(types))]
 
     def suggest(self, s, q):
         """File names for the list under the search box. Not audited: nothing is opened, and Browse shows the same names."""
         query = q.get("q", "").strip()
         names = [name for name in self.allowed(s) if not q.get("collection") or name == q["collection"]]
-        rows = self.named(names, query)[:7] if len(query) > 1 else []
+        types, wrong = file_types(q.get("type", ""))
+        rows = self.named(names, query, types)[:7] if len(query) > 1 and not wrong else []
         self.send(json.dumps([{"id": r["id"], "name": r["rel_path"].rsplit("/", 1)[-1], "place": r["collection"],
                                "type": (r["ext"] or "").lstrip(".")[:4].upper(), "kind": FILE_KIND.get((r["ext"] or "").lower(), "other")}
                               for r in rows]), ctype="application/json")
@@ -1361,13 +1451,18 @@ class Handler(BaseHTTPRequestHandler):
         names = self.allowed(s)
         coll = q.get("collection") if q.get("collection") in names else None
         opts = "".join(f"<option{' selected' if n == coll else ''}>{E(n)}</option>" for n in names)
+        kind = q.get("type", "").strip(" ,;")
+        types, wrong = file_types(kind)
+        only_type = f"&amp;type={q_(kind)}" if types else ""
         body = ["<form class='filters'><label class='wide'>Search for"
                 f"<input name='q' type='search' value='{E(query)}' {SUGGEST}{'' if query else ' autofocus'}></label>"
-                f"<label>In<select name='collection'><option value=''>All my collections</option>{opts}</select></label>"
+                f"<label>In<select name='collection'><option value=''>All my collections</option>{opts}</select></label>{type_field(kind)}"
                 "<button class='primary'>Search</button></form>"]
         lead = "<p>Every word must appear on the page. Use quotes for a phrase, OR between words, and a star for the beginning of a word (maint*). English and Arabic.</p>"
-        if query:
-            self.audit(s["username"], "search", query)
+        if wrong:
+            body.append(type_error(wrong))
+        elif query:
+            self.audit(s["username"], "search", query.replace("\n", " ") + ("\n" + kind if types else ""))
             reg = APP.register()
 
             unavailable = set()
@@ -1380,28 +1475,27 @@ class Handler(BaseHTTPRequestHandler):
                     offset = int(q["offset"])
             capped = set()
 
-            def pages(text, only=coll):
+            def pages(text, only=coll, types=types):
                 found = []
                 for c in APP.cfg["collections"]:
                     if c["name"] not in names or (only and c["name"] != only):
                         continue
                     try:
-                        batch = SearchIndex(APP.state, c["slug"], readonly=True).search(text, 101, document, offset)
+                        batch = SearchIndex(APP.state, c["slug"], readonly=True).search(text, 101, document, offset, types)
                         if len(batch) > 100:
                             capped.add(c["name"])
                         found.extend(batch[:100])
-                    except (sqlite3.Error, OSError):
-                        import logging
-                        logging.exception("Search index unavailable for %s", c["name"])
+                    except (sqlite3.Error, OSError) as e:
+                        note_error(e, "/search", q.values(), collection=c["name"])
                         unavailable.add(c["name"])
                 return found
 
             hits = pages(query)
             if document is None:
                 hits.sort(key=lambda h: (h["score"], h["file_id"], h["page"] or 0))
-            named = [] if document else self.named([coll] if coll else names, query)
+            named = [] if document else self.named([coll] if coll else names, query, types)
             if named:
-                rest = f"<p class='more'><a href='/documents?name={q_(query)}'>Browse all {len(named):,}</a></p>" if len(named) > 5 else ""
+                rest = f"<p class='more'><a href='/documents?name={q_(query)}{only_type}'>Browse all {len(named):,}</a></p>" if len(named) > 5 else ""
                 body.append(f"<section class='named'><h2>In the file name</h2>{self.doc_list(named[:5], '')}{rest}</section><h2>In the text</h2>")
             docs = {}
             for h in hits[:200]:
@@ -1419,7 +1513,7 @@ class Handler(BaseHTTPRequestHandler):
                     at, label = (f"&amp;page={h['page']}", f"p. {h['page']}") if h["page"] else ("", "Text")
                     snip = mark(make_snippet(h["original"], query), query)
                     body.append(f"<a class='passage' href='/doc?id={fid}{at}'><b>{label}</b><span {way(h['original'])}>{snip}</span></a>")
-                url = f"/search?q={q_(query)}&amp;collection={q_(r['collection'])}&amp;document={fid}"
+                url = f"/search?q={q_(query)}&amp;collection={q_(r['collection'])}{only_type}&amp;document={fid}"
                 if document:
                     if offset:
                         body.append(f"<a href='{url}&amp;offset={max(0, offset - 100)}'>Previous matches</a> ")
@@ -1432,18 +1526,20 @@ class Handler(BaseHTTPRequestHandler):
             if capped or len(hits) > 200:
                 lead = ("<p>Showing up to 100 matching pages at a time.</p>" if document else
                         "<p>Showing up to 100 matching pages per collection and 200 in all.</p>")
-            empty = self.nothing_found(query, coll, pages) if not docs and not unavailable else ""
+            empty = self.nothing_found(query, coll, pages, only_type) if not docs and not unavailable else ""
             if unavailable:
                 lead = ("<p role='alert'>Search index unavailable for " + E(", ".join(sorted(unavailable)))
                         + ". Results may be incomplete. Try again or contact the administrator.</p>")
             else:
                 body.append(empty)
         else:
+            if types:
+                body.append("<p class='note'>Type a word to look for, or <a href='/documents?type=" + q_(kind) + "'>show all documents of this type</a>.</p>")
             body.append(self.recent(s))
         self.page(s, "Search", "".join(body), lead=lead, query=query)
 
     @staticmethod
-    def nothing_found(query, coll, pages):
+    def nothing_found(query, coll, pages, only_type=""):
         """Ways on from an empty result, only those that do find something."""
         if not to_fts_query(query):
             return ("<div class='empty'><p><b>There is no word to look for.</b> Type at least one word or number. "
@@ -1452,10 +1548,13 @@ class Handler(BaseHTTPRequestHandler):
         words = [f'"{t}"' if " " in t else t for t in terms] if len(terms) > 1 else list(dict.fromkeys(" ".join(terms).split()))
         ways, absent = [], []
         if coll and (n := len(pages(query, None))):
-            ways.append((f"/search?q={q_(query)}", "Search all my collections", n))
+            ways.append((f"/search?q={q_(query)}{only_type}", "Search all my collections", n))
+        at = f"&amp;collection={q_(coll)}" if coll else ""
+        if only_type and (n := len(pages(query, types=()))):
+            ways.append((f"/search?q={q_(query)}{at}", "Search all file types", n))
         for w in words[:6] if len(words) > 1 else ():
             if n := len(pages(w)):
-                ways.append((f"/search?q={q_(w)}" + (f"&amp;collection={q_(coll)}" if coll else ""), f"Only {E(w)}", n))
+                ways.append((f"/search?q={q_(w)}{at}{only_type}", f"Only {E(w)}", n))
             else:
                 absent.append(E(w))
         items = "".join(f"<li><a class='button' href='{u}'>{t}&nbsp;<span>{n}{'+' if n >= 100 else ''}</span></a></li>" for u, t, n in ways)
@@ -1868,6 +1967,12 @@ class Handler(BaseHTTPRequestHandler):
                     + "<p class='hint'>Users and passwords are managed on the NAS: <code>docker exec -it docweb-web python3 -m ftc "
                       "adduser NAME --role viewer --collections \"A,B\"</code>. <code>disable-user NAME</code> and <code>enable-user NAME</code> "
                       "stop and allow a user.</p>")
+        body.append("<h2>Error log</h2><p>One file with everything DocWeb knows about errors, to keep or to give to someone who helps you. "
+                    "It holds no passwords, no documents and nothing people searched for. DocWeb sends it nowhere.</p>"
+                    "<form class='actions' action='/errorlog'><button name='names' value='no' class='primary'>Download without names</button>"
+                    "<button name='names' value='yes'>Download everything</button></form>"
+                    "<p class='hint'>Without names, files, folders, collections and users get codes. Look through it before you pass it on. "
+                    "<b>Everything</b> holds the names of your files and folders. Never post that one publicly.</p>")
         body.append("<h2>Updates</h2>" + table(("Time", "Change", "Result"), update_rows(), "No updates yet.")
                     + "<p class='hint'>Updates and the way back are started from a PC or on the NAS, never from this page. See docs/INSTALL.md.</p>")
         rows = [f"<tr><td>{E(when(a['ts']))}</td><td>{E(a['username'] or '')}</td><td>{E(a['ip'] or '')}</td>"
@@ -1875,8 +1980,27 @@ class Handler(BaseHTTPRequestHandler):
                 for a in con.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 100")]
         body.append("<details><summary>Who did what (latest 100)</summary>"
                     + table(("Time", "User", "Address", "Action", "Detail"), rows, "Nothing yet.") + "</details>")
-        self.page(s, "System", "".join(body), lead=f"<p>DocWeb {VERSION}</p>",
+        self.page(s, "System", "".join(body), lead=f"<p>DocWeb <a href='/whats-new'>{VERSION}</a>, see what is new. Project: "
+                  f"<a href='{PROJECT}' target='_blank' rel='noopener noreferrer'>{PROJECT}</a> (needs the internet)</p>",
                   actions="<a class='button' href='/live'>Live activity</a><a class='button' href='/reports'>Daily reports</a>", notice=NOTICES.get(q.get("m"), ""))
+
+    def whats_new(self, s, q):
+        self.page(s, "What's new", changelog_html())
+
+    def error_log(self, s, q):
+        """One ZIP with everything about errors. Made on the spot, one at a time."""
+        show = q.get("names") == "yes"
+        if not ZIP_LOCK.acquire(timeout=5):
+            return self.problem_page(s, "Please wait", "The error log is being made for somebody else. Try again in a minute.", "/admin", 503)
+        try:
+            with tempfile.TemporaryFile() as f:
+                errorlog.write_zip(APP.cfg, f, show)
+                f.seek(0)
+                self.audit(s["username"], "error_log", "with names" if show else "without names")
+                self.send(f, ctype="application/zip", headers={"Content-Disposition": "attachment; filename=\"DocWeb error log "
+                          f"{iso()[:10]}{' with names' if show else ''}.zip\""})
+        finally:
+            ZIP_LOCK.release()
 
     def queue_command(self, s, command, args):
         con = APP.control()
@@ -1957,6 +2081,7 @@ def open_app():
         print(f"No users yet. Open the web page and make the first administrator with this code: {SETUP_CODE}", flush=True)
     con.close()
     APP = app
+    web_log(f"INFO DocWeb {VERSION} web page started")
 
 
 def open_gate(ctx):

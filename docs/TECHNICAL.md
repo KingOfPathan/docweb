@@ -1,6 +1,6 @@
 # DocWeb technical document
 
-For DocWeb 1.14.0. Readers: administrators, security reviewers and developers.
+For DocWeb 1.15.0. Readers: administrators, security reviewers and developers.
 
 To install, read [INSTALL.md](INSTALL.md). To learn the program step by step, read [WALKTHROUGH.md](WALKTHROUGH.md). For the daily commands, read [GUIDE.md](GUIDE.md).
 
@@ -109,6 +109,8 @@ The file `/opt/ftc/PACKAGES.txt` in the image lists the exact versions. There is
 |---|---|
 | `ftc/worker.py` | Scan, queue, moves, retirement, checks, register migration |
 | `ftc/extract.py` | All extraction and OCR |
+| `ftc/oldoffice.py` | Reader for old Word and PowerPoint files |
+| `ftc/errorlog.py` | Writes errors down, makes the ZIP for the download |
 | `ftc/output.py` | Format of the text copy, safe writing and moving |
 | `ftc/register.py` | Database tables, search index, search language |
 | `ftc/relations.py` | Connected documents |
@@ -147,7 +149,7 @@ There is no file system notification. A new document is found at the next scan, 
 | `success_with_warnings` | Done with warnings | A copy exists, some pages need a look |
 | `skipped_existing` | Existing copy kept | A copy made by a person was found and is used |
 | `failed` | Failed | Three tries failed |
-| `encrypted` | Password protected | The PDF needs a password to open |
+| `encrypted` | Password protected | The document needs a password to open |
 | `corrupt` | Corrupt | The file cannot be opened |
 | `unsupported` | Unsupported type | Known type that DocWeb does not convert |
 | `too_large` | Too large | Over `max_file_mb`, or expands beyond `max_unzipped_mb` |
@@ -307,19 +309,25 @@ Better but slower models exist (`tessdata_best`). To try them, put the `.trained
 | Format | Read by | Kept | Lost |
 |---|---|---|---|
 | PDF | Poppler | Text, pages, simple layout | Pictures, form logic, comments, attachments |
-| docx, odt | pandoc | Headings, lists, tables, links, footnotes, text in pictures | Pictures without text (marked `[image]`), text boxes in part, page numbers, comments |
+| docx, odt | pandoc, charts and page headers by own code | Headings, lists, tables, links, footnotes, text in pictures. From docx also charts as tables, and at the end the words at the top and bottom of the pages, once each | Pictures without text (marked `[image]`), text boxes in part, page numbers, comments |
+| doc | own reader | Text, headings with a built-in style, tables, footnotes, comments, text boxes, words at the top and bottom of the pages | Pictures and the text in them, page numbers, lists as plain lines, macros (never looked at). Files from before Word 97 |
 | rtf, html, htm | pandoc | Text and simple structure | Styles, scripts |
-| xlsx, xlsm | openpyxl | Every sheet as a table, stored results of formulas, text in pictures | Formulas, charts, macros (never run), content beyond 100,000 rows or 100 columns per sheet or 20 MiB of text per workbook (a warning is given) |
-| xls | xlrd | Every sheet as a table | The same. Dates may appear as numbers |
-| pptx | own reader | Text of every slide, speaker notes, text in pictures | Charts, SmartArt, order of text boxes on a slide can differ |
+| xlsx, xlsm | openpyxl | Every sheet as a table, stored results of formulas, text in pictures, charts as tables | Formulas, macros (never run), content beyond 100,000 rows or 100 columns per sheet or 20 MiB of text per workbook (a warning is given) |
+| xls | xlrd | Every sheet as a table, dates as dates | The same, also charts and pictures |
+| pptx | own reader | Slides in the order of the show, also hidden ones, tables, charts as tables, speaker notes, text in pictures | SmartArt, comments, order of text boxes on a slide can differ |
+| ppt | own reader | Text of every slide in the order of the show, speaker notes | Pictures, charts. The cells of a table come one per line. Files from before PowerPoint 97 |
 | eml | Python | From, To, Cc, Date, Subject, text, names of attachments | The content of attachments |
 | png, jpg, jpeg, jfif, tif, tiff, bmp, gif, webp, jp2 | Tesseract | Text, every page of a tif | Everything that is not text |
 
-**Not converted, but listed as a problem:** doc, ppt, xlsb, msg, pages, numbers, key. Save them in a current format.
+**Wrong endings.** Many files named `.doc` or `.ppt` hold another format. DocWeb looks at the content and reads docx, pptx, xlsx, rtf and html under these names too.
+
+**Not converted, but listed as a problem:** xlsb, msg, pages, numbers, key. Save them in a current format.
 
 **Not seen at all:** every other type, for example txt, md, csv, zip, dwg, heic, mp4. They do not appear anywhere in DocWeb.
 
 An Excel file made by a program that never calculated it holds no results, so its formula cells are empty. Open and save it once in Excel.
+
+Charts: up to 100 per document and 1,000 rows each, with a warning when there is more. A part of an Office file that DocWeb reads itself may have 8 MB, and one that declares its own XML entities is refused.
 
 Limits: 300 MB for a file (`max_file_mb`), 500 MB for the unpacked content of an Office file (`max_unzipped_mb`), 600 seconds for every single tool call (`per_file_timeout`), 7200 seconds for all tool calls of one document together (`per_document_timeout`). A PDF that runs out of time keeps the pages read so far, and its later pages get only their digital text with a warning. A tool that prints more than 256 MB is stopped. A file starts only when its snapshot and 256 MB for page images fit in the worker's temporary space beside the files already being converted, otherwise it waits for them without counting as a failed try. Office files stop reading their pictures when the time runs out and say so. Settings are checked when the worker starts: a value of the wrong type or out of range stops it with a message that names the setting.
 
@@ -338,7 +346,8 @@ Limits: 300 MB for a file (`max_file_mb`), 500 MB for the unpacked content of an
 | `<DocWeb folder>/register/register.db` | One row per document, events, state | Mostly. History is lost |
 | `<DocWeb folder>/register/search/*.db` | One search index per collection | Yes |
 | `<DocWeb folder>/control/control.db` | Users, sessions, requests, audit trail | **No** |
-| `<DocWeb folder>/logs/` | Log per month, reports | No |
+| `<DocWeb folder>/logs/` | Log per month, reports, `worker-errors.jsonl` with every error, the same one after 20 times in short (5 MB and the 5 MB before) | No |
+| Beside `control.db` | `web-errors.jsonl` and `web.log` of the web page, `error-log-codes` for the codes in a log without names. In a normal installation this is the volume `setup`, so Delete removes them | No |
 | `<DocWeb folder>/certs/` | Certificate and key of the web page | By making new ones |
 | `<DocWeb folder>/updates/` | Copies of settings and databases before each update, received packages, the undo command | No. Needed to go back if the database format changed |
 
@@ -387,7 +396,7 @@ source_sha256: "4643871413c4..."
 source_size_bytes: 1204
 source_modified: "2026-12-17T02:11:39+00:00"
 processed_at: "2026-12-17T02:12:03+00:00"
-processor: "ftc 1.14.0"
+processor: "ftc 1.15.0"
 extraction: "pdftotext, pdftotext 22.12.0, tesseract 5.3.0, pandoc 2.17.1"
 page_count: 2
 ocr_pages: []
@@ -444,6 +453,8 @@ Results are ordered by BM25, a standard measure of how well a page fits. The bes
 The register state holds a pending mark before writing conversion results and a source hash after the collection index commits. Search labels older or pending text. At startup the worker replays pending updates from verified copies. Validation compares the number of searchable pages with the copy.
 
 The reader loads one bounded section at a time. Plain text downloads stream from the open file. The server accepts 16 simultaneous request threads and returns HTTP 503 when busy.
+
+**File types** are compared with the ending of the path inside the query, so the limit of 100 pages counts only pages of the chosen types. Measured with 160,000 made-up pages: 0.2 seconds, with and without a type.
 
 Not possible: word forms (`lift` does not find `lifts`, use `lift*`), meaning or synonyms, spelling mistakes, words that are spread over two pages, the middle of a word, filters by date or amount, and saved alerts.
 
@@ -645,8 +656,8 @@ All promises, pages and commands are the same on every platform.
 **Without Python on the machine**, build the image first and run the setup inside it. Replace `/mnt/user` by the folder that holds both your shares and the future DocWeb folder. It must be the same path on both sides:
 
 ```sh
-docker build -t docweb:1.14.0 .
-docker run --rm -it -v "$PWD":/package:ro -v /mnt/user:/mnt/user docweb:1.14.0 python3 /package/deploy/setup.py
+docker build -t docweb:1.15.0 .
+docker run --rm -it -v "$PWD":/package:ro -v /mnt/user:/mnt/user docweb:1.15.0 python3 /package/deploy/setup.py
 ```
 
 ### 12.4 Linux server with Docker
@@ -828,7 +839,7 @@ For normal setup also preserve the live `setup` volume. Restoring the saved user
 `https://<address>:8095/healthz` gives JSON without a sign in:
 
 ```json
-{"status": "ok", "heartbeat_age_s": 12, "last_cycle_age_s": 340, "paused": false, "version": "1.14.0"}
+{"status": "ok", "heartbeat_age_s": 12, "last_cycle_age_s": 340, "paused": false, "version": "1.15.0"}
 ```
 
 | `status` | HTTP | Meaning |
@@ -849,7 +860,7 @@ DocWeb sends no e-mail. Let your monitoring read this address. It does not repor
 |---|---|
 | OCR | Blur, speckles, stamps over text and strong perspective read poorly. Confidence does not show missing text. No handwriting. Arabic about one word in ten wrong on good scans (4.4) |
 | OCR | Scanned pages with more than 600 characters of digital text are not read by OCR, without a warning (4.4) |
-| Formats | No doc, ppt, msg, xlsb, csv, txt. No pictures on digital PDF pages. No attachments of e-mails (5) |
+| Formats | No msg, xlsb, csv, txt. No pictures on digital PDF pages. No attachments of e-mails (5) |
 | Tables | Scanned tables become aligned text. Spreadsheet copies stop at 100,000 rows including the header and 100 columns per sheet, with 20 MiB of UTF-8 text per workbook including picture notes. A warning indicates truncation |
 | Languages | English and Arabic out of the box. Others with a new image (4.6). Poor search in languages without spaces |
 | Search | No word forms, synonyms, typing mistakes, date filters or alerts (6.7) |
@@ -905,7 +916,7 @@ docker exec docweb-worker python3 -m ftc search "lease deposit" --collection "Co
 | "Too many attempts" | Wrong passwords | Wait 5 minutes |
 | `database is locked` | DocWeb folder on a network share, or two copies running | 12.1, 13 |
 
-The log is `<DocWeb folder>/logs/ftc-YYYY-MM.log`. `docker logs docweb-worker` shows the same.
+The log is `<DocWeb folder>/logs/ftc-YYYY-MM.log`. `docker logs docweb-worker` shows the same. For somebody who helps, download the **Error log** under **System** instead: it has both logs, every error and the settings, on request with codes instead of names.
 
 ## 18. Developing DocWeb
 
@@ -913,7 +924,7 @@ The log is `<DocWeb folder>/logs/ftc-YYYY-MM.log`. `docker logs docweb-worker` s
 python3 -m unittest -v tests/test_regression.py
 ```
 
-229 tests, including two comparisons skipped unless the earlier package is supplied. `tests/test_setup_page.py` checks the setup page over HTTPS with a real worker and web page, a lost Docker volume and a locked pool. The automatic test run also installs the unedited `install.yaml` with Docker. `tests/test_progress.py` checks the progress, taking turns, conversion during a long reading and readings that are cut off. `tests/test_live_page.py` checks the Live page and the counts on Home. All test documents are generated. The tests cover scanning, moving, retirement, all protections, extraction, OCR with turned, crooked and shaded pages, pictures in Office files, search, web access rights, damaged input, time and space limits and the setup script. `tests/test_settings_ci.py` checks the settings rules, the Compose limits, the automatic test runs, the tag `stable` and the release of the install form. `tests/test_whole_pool.py` checks access to a whole folder of shares and datasets that disappear. `tests/test_install_form.py` checks the text the install form writes, with Node if it is there.
+229 tests, including two comparisons skipped unless the earlier package is supplied. `tests/test_setup_page.py` checks the setup page over HTTPS with a real worker and web page, a lost Docker volume and a locked pool. The automatic test run also installs the unedited `install.yaml` with Docker. `tests/test_progress.py` checks the progress, taking turns, conversion during a long reading and readings that are cut off. `tests/test_live_page.py` checks the Live page and the counts on Home. All test documents are generated. The tests cover scanning, moving, retirement, all protections, extraction, OCR with turned, crooked and shaded pages, pictures in Office files, search, web access rights, damaged input, time and space limits and the setup script. `tests/test_settings_ci.py` checks the settings rules, the Compose limits, the automatic test runs, the tag `stable` and the release of the install form. `tests/test_whole_pool.py` checks access to a whole folder of shares and datasets that disappear. `tests/test_install_form.py` checks the text the install form writes, with Node if it is there. `tests/test_office_reading.py` and `tests/test_old_office.py` check Office files of today, old Word and PowerPoint files and the second reading after the update, `tests/test_file_types.py` the search by type, `tests/test_error_log.py` the error log and that no name slips into the one without names, `tests/test_whats_new.py` the page What's new and `tests/test_truenas_page.py` the page in TrueNAS.
 
 Rules for changes: every fix comes with a test that fails without it. The tables, the copy mark, the short names of collections and the meaning of stored paths change only with a migration. No new dependencies from outside Debian. No inline scripts or styles, because the page policy blocks them.
 

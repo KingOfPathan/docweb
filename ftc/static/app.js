@@ -89,14 +89,14 @@ function suggest(input) {
   };
   const open = (li) => { location.href = "/doc?id=" + li.dataset.id; };
   const ask = async () => {
-    const collection = form.elements.collection?.value ?? "";
+    const collection = form.elements.collection?.value ?? "", type = form.elements.type?.value ?? "";
     const text = asked = input.value.trim();
     if (text.length < 2) return close();
     try {
-      const r = await fetch("/suggest?" + new URLSearchParams({ q: text, collection }));
+      const r = await fetch("/suggest?" + new URLSearchParams({ q: text, collection, type }));
       if (!r.ok || r.redirected) return close();
       const found = await r.json();
-      if (asked !== text || collection !== (form.elements.collection?.value ?? "") || document.activeElement !== input) return;       // an older answer, or the person moved on
+      if (asked !== text || collection !== (form.elements.collection?.value ?? "") || type !== (form.elements.type?.value ?? "") || document.activeElement !== input) return;       // an older answer, or the person moved on
       list.replaceChildren(...found.map((d, i) => {
         const li = document.createElement("li"), badge = document.createElement("span"), name = document.createElement("b"),
           place = document.createElement("small"), words = document.createElement("span");
@@ -120,6 +120,7 @@ function suggest(input) {
   };
   const reset = () => { asked = ""; clearTimeout(timer); close(); };
   form.elements.collection?.addEventListener("change", reset);
+  form.elements.type?.addEventListener("input", reset);
   input.addEventListener("input", () => { reset(); timer = setTimeout(ask, 160); });
   input.addEventListener("blur", close);
   input.addEventListener("keydown", (e) => {

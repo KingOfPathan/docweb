@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 MARKER = 'processor: "ftc '            # present in the front matter of every file ftc writes
 OUT_SUFFIX = " - Full Text.md"
 
@@ -26,11 +26,31 @@ SUPPORTED = {
     ".docx": "pandoc", ".odt": "pandoc", ".rtf": "pandoc", ".html": "pandoc", ".htm": "pandoc",
     ".xlsx": "xlsx", ".xlsm": "xlsx", ".xls": "xls",
     ".pptx": "pptx",
+    ".doc": "doc", ".ppt": "ppt",
     ".eml": "eml",
     ".png": "image", ".jpg": "image", ".jpeg": "image", ".tif": "image", ".tiff": "image", ".bmp": "image",
     ".webp": "image", ".gif": "image", ".jfif": "image", ".jp2": "image",
 }
-UNSUPPORTED = {".doc", ".xlsb", ".msg", ".ppt", ".pages", ".numbers", ".key"}
+UNSUPPORTED = {".xlsb", ".msg", ".pages", ".numbers", ".key"}
+# What a person may write for several endings at once. Any other ending stands for itself.
+TYPE_GROUPS = {
+    "word": (".docx", ".doc", ".odt", ".rtf"), "excel": (".xlsx", ".xlsm", ".xls"), "powerpoint": (".pptx", ".ppt"),
+    "image": tuple(e for e, kind in SUPPORTED.items() if kind == "image"), "email": (".eml",),
+    **dict.fromkeys(("jpg", "jpeg"), (".jpg", ".jpeg", ".jfif")), **dict.fromkeys(("tif", "tiff"), (".tif", ".tiff")),
+    **dict.fromkeys(("html", "htm"), (".html", ".htm")),
+}
+
+
+def file_types(text):
+    """What a person typed as file type -> (endings, words that are no type DocWeb reads). Nothing typed: no endings."""
+    found, wrong = {}, []
+    for word in dict.fromkeys(re.split(r"[\s,;]+", text.lower())):
+        name = word.lstrip("*.")
+        if name in TYPE_GROUPS or "." + name in SUPPORTED:
+            found.update(dict.fromkeys(TYPE_GROUPS.get(name, ("." + name,))))
+        elif word:
+            wrong.append(word)
+    return tuple(found), wrong
 
 SKIP_DIRS = {".stfolder", ".stversions", ".zfs", "#recycle", "@eaDir", ".Trash-1000", "$RECYCLE.BIN",
              "System Volume Information", "_Retired", "_Reports"}

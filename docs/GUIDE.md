@@ -50,13 +50,15 @@ After a restart, administrators can review **Problems** for unfinished files old
 | PDF with text | Poppler, page by page. Columns of running text one after the other, tables in layout blocks. Broken ligatures repaired. |
 | Scanned PDF or page under 40 characters | Tesseract `eng+ara` at 300 dpi, confidence recorded. Pages scanned sideways, upside down or crooked are put right. A scan with a short digital line is read too. |
 | Bilingual English and Arabic pages | English and Arabic columns split into `#### English` and `#### Arabic`. Garbled Arabic text layers re-read by OCR line by line, numbers kept from the text layer. |
-| docx, odt, rtf, html | pandoc |
-| xlsx / xls | openpyxl / xlrd, one table per sheet |
-| pptx | slide text and speaker notes, `### Slide N` |
+| docx, odt, rtf, html | pandoc. From docx also the words at the top and bottom of the pages, once each |
+| doc, ppt | own reader for Office 97 to 2003 files. A newer or simpler format under the old name is noticed |
+| xlsx / xls | openpyxl / xlrd, one table per sheet, dates as dates |
+| pptx | slides in the order of the show with tables and speaker notes, `### Slide N` |
+| Charts in docx, pptx, xlsx | Title, names and numbers as a table |
 | Pictures in docx, odt, pptx, xlsx | Tesseract, written as `[image: text]` |
 | eml | headers and body, attachments listed |
 | png, jpg, jpeg, jfif, tif, tiff, bmp, gif, webp, jp2 | Tesseract, as for a scanned PDF |
-| doc, xlsb, msg, ppt, pages, numbers, key | Not converted, listed as unsupported |
+| xlsb, msg, pages, numbers, key | Not converted, listed as unsupported |
 
 Office files that expand beyond `max_unzipped_mb` are refused as too large.
 
@@ -150,7 +152,9 @@ Home shows the progress of each collection you may open. Administrators also see
 
 **Is it working or stuck?** Administrators open **Live activity** (**System**, or **Watch it live** on Home). "Last sign of life" says that the program runs. "Last progress" says that the work gets on: a file was read, a page or a document finished. If it stands still for more than 10 minutes, a notice appears. The programs that read one document may take about 2 hours together (`per_document_timeout`), then DocWeb keeps what it has and goes on with the next. The page only shows, it cannot change anything.
 
-Search suggestions stay within the selected collection and your access rights. When the page says "showing up to", use **All matches in this document** to read more results in page order. If you see "text from an earlier version", check the original. On restart the worker restores interrupted search updates from matching copies. Run `validate` to check for different page counts.
+**Only some file types.** Type `pdf` under **File type** on the search page, or pick from the list. Several work too: `pdf, docx`. `word`, `excel`, `powerpoint`, `image` and `email` stand for all endings of that kind. Leave the field empty to search everything. **Browse** has the same field.
+
+Search suggestions stay within the selected collection, the file type and your access rights. When the page says "showing up to", use **All matches in this document** to read more results in page order. If you see "text from an earlier version", check the original. On restart the worker restores interrupted search updates from matching copies. Run `validate` to check for different page counts.
 
 Use **Previous page** and **Next page** to read text. Long sections are split into smaller parts. **Plain text** sends the full copy in pieces. If 16 requests are already running, the page says "busy, try again".
 
@@ -183,12 +187,24 @@ docker exec docweb-worker python3 -m ftc <command>
 
 | What | Where |
 |---|---|
+| Everything about errors in one file | **System**, **Error log**, see below |
 | Worker log | `<DocWeb folder>/logs/ftc-YYYY-MM.log` |
 | Daily report | `TextLibrary/_Reports/YYYY-MM-DD DocWeb report.md` |
 | Catalog per collection | `TextLibrary/<collection>/_CATALOG.md`, or in the place chosen for the collection |
 | Guide for AI tools | `TextLibrary/README-for-AI.md` |
 | Register and search | `<DocWeb folder>/register/` |
 | Users, commands, audit trail | Live in `setup` for normal installations, copied by the worker to `<DocWeb folder>/control/control.db` |
+
+### The error log
+
+Administrators can download one ZIP file under **System**, to keep or to give to someone who helps. DocWeb makes it on the spot and sends it nowhere.
+
+- **Download without names** replaces the names of files, folders, collections and users with codes. The same file always has the same code, so it can still be followed. Look through it before you pass it on: a name that DocWeb does not know, or a folder named with a short number, can stand in a message.
+- **Download everything** holds the names of your files and folders. Never post it publicly.
+
+Start with `SUMMARY.md` in it. `errors.jsonl` has every error (the same one after 20 times in short) with the step, the page, the program that failed, its message and the place in the code. `MISSING.md` says what is not in the file. Never in it: passwords, the text of documents, what people searched for and their network addresses. The message of a program can quote a few letters of a document. If the register is damaged, fewer names are known, and `SUMMARY.md` says so.
+
+When a page says that something went wrong, it shows a number. The same number is in the file.
 
 ## 5. HTTPS
 

@@ -1,47 +1,63 @@
 # DocWeb
 
-Turns the documents on your NAS into plain text you can search, offline, without changing a single original.
-
-DocWeb watches the folders you choose on a TrueNAS (or any Docker) machine. For every PDF, scan, Word, Excel, PowerPoint, e-mail or image it writes a Markdown text copy, and it gives you a web page to search and read them. The text copies are also cheap, clean input for AI tools. DocWeb itself uses no AI and sends nothing anywhere.
-
-- **Scans included.** Text recognition in English and Arabic, also for pages scanned sideways or upside down.
-- **Full-text search** with phrases, AND, OR, NOT, brackets and word beginnings. Opens the text at the right place, for PDFs with the same page of the original beside it.
-- **Connections.** Shows documents that mention each other, identical files and other editions.
-- **Careful with your files.** Originals are never changed, text that a person wrote is never overwritten, and nothing is deleted. Old copies move to a `_Retired` folder.
-- **Private by design.** The container that reads documents has no network at all.
-- **Updates with a way back.** See [update and recovery instructions](docs/INSTALL.md) before changing versions.
-- **Leaves cleanly.** Delete it on the TrueNAS Apps page like any other app. Documents, text copies and settings stay.
-- **Your name on it.** Setup asks for your company name and shows it on the sign in page and in the menu.
+DocWeb lets you search inside documents and scans offline on your NAS, the machine that holds your shared folders.
 
 ![Search in DocWeb](docs/images/06-search.png)
 
-## Offline, always
+## What you need
 
-DocWeb runs entirely on your own machine. It sends no documents, no text and no statistics anywhere, uses no cloud and no AI service, and does not look for updates. The part that reads your documents has no network at all. Only TrueNAS or Docker goes online, to download the version you install and to see whether there is a newer one. Your browser goes online when you open this page or the online install form.
+- TrueNAS 24.10 or newer with Apps set up, administrator access and documents on the same machine.
+- An Intel or AMD processor and about 3 GB of free memory for scans.
+- A browser on a trusted network and internet access for the download.
 
-**Before you install**
+## Install in three steps
 
-DocWeb gets access to `/mnt`, so technically to every pool and folder on this NAS, whatever the share permissions say. It needs this so that you can choose folders by clicking and never edit this file. It reads documents only in folders you choose, and writes only text copies and its own files. The part that writes has no network. The data of other apps under `/mnt/.ix-apps` is hidden from it, but app data in ordinary folders is not. If that is too much, use `install-limited.yaml`.
+**The install without edits has been tested with Docker but not yet on a real TrueNAS.** The limited way and the update by button run on TrueNAS 25.10.
 
-## Install
+**Check access first.** The standard install gives DocWeb access to `/mnt` so you can pick folders by clicking. This covers **every pool and folder on this NAS**, whatever the share permissions say. TrueNAS app data in `/mnt/.ix-apps` is hidden. Other app data in ordinary folders is visible. The part that reads documents can write across those folders. It has no network.
 
-**New to this? [docs/INSTALL.md](docs/INSTALL.md), part A, explains every click and every word,** and what to do when something does not work. You need no commands and no experience with YAML. This is the short form, for TrueNAS 24.10 or newer:
+To limit access, use the [limited install form](https://kingofpathan.github.io/docweb/) for `install-limited.yaml`. Choose **Only the folders I list here**. Press **Make the text**, then **Copy the text** and start at step 2. See [the illustrated tour](docs/WALKTHROUGH.md) and [step-by-step instructions](docs/INSTALL.md) for help.
 
-1. Open [install.yaml](https://github.com/kingofpathan/docweb/releases/latest/download/install.yaml). If it downloads, open it in a text editor. Copy everything with **Ctrl+A**, then **Ctrl+C**. Leave it unchanged.
-2. In TrueNAS open **Apps**, **Discover Apps**, the three dots, then **Install via YAML**. Name it `docweb`, paste with **Ctrl+V** and press **Save**.
-3. When it says **Running**, press **Open DocWeb**. Check that the address is your NAS before accepting the browser warning. DocWeb made its own certificate.
-4. In TrueNAS open **Apps**, **docweb**, **Workloads**, **docweb-web**, **View Logs**. Type the latest setup code into DocWeb.
-5. On one page choose the folder holding your shares, the settings folder and the Text Library. Check the NAS address and time zone, enter an optional company name and create an administrator with a password of at least 10 characters. Submit and sign in.
+1. **Copy the instructions.** Download [install.yaml](https://github.com/kingofpathan/docweb/releases/latest/download/install.yaml). Open it in Notepad. Press **Ctrl+A**, then **Ctrl+C**.
+2. **Add the app.** In TrueNAS open **Apps**, then **Discover Apps**. Open the three dots and choose **Install via YAML**. Name it `docweb`. Click in the large box, press **Ctrl+V** and save.
+3. **Open DocWeb.** When the app says **Running**, press **Open DocWeb**. Check the NAS address before accepting the warning about the certificate DocWeb made. In TrueNAS find **Workloads**, **docweb-web**, **View Logs**. Enter the latest setup code in DocWeb. Follow the prompts to choose folders if asked and create an administrator account.
 
-Start with copies of a few contracts under **Folders**, **Add a folder**. This installation without edits has not yet been tried on a real TrueNAS. The limited one below runs on TrueNAS 25.10.
+## What happens next
 
-### Limited access
+Sign in and open **Folders**, then **Add a folder**. Start with copies of a few office building notices. DocWeb watches the folders you choose. By default it saves a text copy beside each document and another in the Text Library. You can turn either copy off for each collection.
 
-Only if you want to restrict access, open the [limited install form](https://kingofpathan.github.io/docweb/) or open `install-form.html` from the release offline. It fills in `install-limited.yaml` in your browser. Choose one folder of shares or **Only the folders I list here**. DocWeb can also reach its settings and Text Library. Press **Make the text**, then **Copy the text**. Paste that into TrueNAS and use the log code to create the administrator.
+Try typing a phrase from a notice into **Search**. Under **File type** you can look only in PDFs or only in Word files, for example. Open a result to see the matching words. For a PDF you can see the original page alongside them.
 
-By default a text copy is written **beside each document**, and a second one into the Text Library. You can switch each of them off for every collection.
+## Common questions
 
-It is made for TrueNAS. For Synology, QNAP, Unraid, plain Linux, Windows and macOS see [docs/TECHNICAL.md](docs/TECHNICAL.md), section 12.
+**Is it free?** Yes. DocWeb uses the MIT licence.
+
+**Does it send anything out?** DocWeb sends no documents, text or statistics to outside services. TrueNAS goes online to download the app and check for updates. Opening the project page or online form also uses the internet.
+
+**Can it damage my files?** DocWeb is designed to leave originals alone. It reads documents only in folders you choose and writes only text copies and its own files. Its access would allow a bug to change files. Keep backups.
+
+**How long does the first reading take?** It depends on how many documents you have and how many pages need OCR, which reads words from pictures. By default scans needing more than five pages of OCR wait until night.
+
+**Which files can I search?** PDFs, scans, pictures, saved emails and many documents, spreadsheets and presentations. DocWeb reads scans in English and Arabic. Check important details against the original.
+
+**How do I update?** Back up first and check [Releases](https://github.com/KingOfPathan/docweb/releases). In TrueNAS 25.10 click the app name in **Apps**. Leave its box unticked. In **Application Info** open the three dots and choose **Update**. Check the real version on **System** in DocWeb. Read [update and recovery instructions](docs/INSTALL.md) before changing versions.
+
+**How do I remove it?** Wait a minute after changing a user. In **Apps** click **docweb**, press **Stop**, wait for it to stop and press **Delete**. Your documents, text copies and settings folder stay. The standard install keeps a copy of users there when the live user database is removed.
+
+## Technical details
+
+DocWeb writes Markdown copies. Full-text search supports phrases, AND, OR, NOT, brackets and word beginnings. **Connections** shows references, duplicates and other editions.
+
+| File type | Extensions |
+|---|---|
+| PDF | `.pdf` |
+| Documents | `.docx`, `.doc`, `.odt`, `.rtf`, `.html`, `.htm` |
+| Spreadsheets | `.xlsx`, `.xlsm`, `.xls` |
+| Presentations | `.pptx`, `.ppt` |
+| Email | `.eml` |
+| Pictures | `.png`, `.jpg`, `.jpeg`, `.jfif`, `.tif`, `.tiff`, `.bmp`, `.gif`, `.webp`, `.jp2` |
+
+For other platforms see [docs/TECHNICAL.md](docs/TECHNICAL.md), section 12.
 
 ## Read more
 

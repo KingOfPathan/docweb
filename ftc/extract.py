@@ -10,21 +10,24 @@ import hashlib
 import html
 import math
 import os
+import posixpath
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import tempfile
 import threading
 import time
 import unicodedata
 import zipfile
+import xml.etree.ElementTree as ET
 import zlib
 from collections import namedtuple
 from html.parser import HTMLParser
 from pathlib import Path
 
-from . import pdffonts
+from . import oldoffice, pdffonts
 from .common import ARABIC_RE, count_arabic, count_latin, log
 
 
@@ -1365,15 +1368,177 @@ def html_tables(text):
             parser = TableText()
             parser.feed(text[start:m.end()])
             rows = [r for r in parser.rows if any(r)]
-            width = max(map(len, rows), default=0)
-            lines = ["| " + " | ".join(r + [""] * (width - len(r))) + " |" for r in rows]
-            lines[1:1] = ["|" + "---|" * width] if lines else []
-            out += [text[pos:start], "\n".join(lines)]
+            out += [text[pos:start], oldoffice.table_lines(rows)]
             pos = m.end()
         elif not m.group(1) and depth == 1:
             start = m.start()
         depth = max(depth, 0)
     return "".join(out) + text[pos:]
+
+
+OFFICE_XML_BYTES = 8 * 1024 * 1024        # for charts, headers and lists. A slide may be larger
+SLIDE_XML_BYTES = 64 * 1024 * 1024
+CHART_COUNT = 100
+CHART_ROWS = 1000
+
+
+def office_xml(z, name, warns, needed=False):
+    """needed: without this part the text would be missing, so the document fails instead of losing it quietly."""
+    limit = SLIDE_XML_BYTES if needed else OFFICE_XML_BYTES
+    try:
+        info = z.getinfo(name)
+        if info.file_size > limit:
+            raise ValueError("XML too large")
+        with z.open(info) as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("XML too large")
+        # Also detect declarations in UTF-16 parts.
+        check = data.replace(b"\0", b"")
+        if b"<!DOCTYPE" in check or b"<!ENTITY" in check:
+            raise ValueError("DOCTYPE or ENTITY refused")
+        root = ET.fromstring(data)
+        for node in root.iter():
+            node.tag = node.tag.rsplit("}", 1)[-1]
+        return root
+    except Exception as e:
+        if needed:
+            raise ExtractionError("corrupt", f"could not read {name}: {e}")
+        warns.append(f"could not read {name}: {e}")
+        return ET.Element("unreadable")
+
+
+def relationships(z, part, warns):
+    folder, file = posixpath.split(part)
+    name = f"{folder}/_rels/{file}.rels"
+    if name not in z.NameToInfo:
+        return {}
+    links = {}
+    for rel in office_xml(z, name, warns).findall("Relationship"):
+        if rel.get("TargetMode") != "External" and rel.get("Target"):
+            links[rel.get("Id", len(links))] = posixpath.normpath(
+                posixpath.join("/", folder, rel.get("Target"))).lstrip("/")
+    return links
+
+
+def page_text(root):
+    lines, fields = [], []
+    hidden = 0
+
+    def own(p):
+        """What stands in this paragraph itself. A text box in it has paragraphs of its own, which come later."""
+        for child in p:
+            if child.tag not in ("p", "Fallback"):
+                yield child
+                yield from own(child)
+
+    for alternative in root.iter("AlternateContent"):      # the same text box again, for old programs
+        for old in alternative.findall("Fallback"):
+            old.clear()
+    for p in root.iter("p"):
+        runs = []
+        for node in own(p):
+            if node.tag == "fldChar":
+                kind = next((v for k, v in node.items() if k.split("}")[-1] == "fldCharType"), None)
+                if kind == "begin":
+                    fields.append([])
+                elif kind == "separate" and fields and fields[-1] is not None:
+                    if re.match(r"\s*(PAGE|NUMPAGES|SECTIONPAGES)\b", "".join(fields[-1]), re.I):
+                        fields[-1] = None
+                        hidden += 1
+                elif kind == "end" and fields:
+                    if fields.pop() is None:
+                        hidden -= 1
+            elif node.tag == "instrText" and fields and fields[-1] is not None:
+                fields[-1].append(node.text or "")
+            elif node.tag == "t" and not hidden:
+                runs.append(node.text or "")
+            elif node.tag in ("tab", "br", "cr", "ptab"):
+                runs.append(" ")
+        line = " ".join("".join(runs).split())
+        if any(c.isalnum() for c in line):
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def page_parts(z, warns):
+    texts = {}
+    for name in dict.fromkeys(relationships(z, "word/document.xml", warns).values()):
+        if re.fullmatch(r"word/(header|footer)[^/]*\.xml", name):
+            root = office_xml(z, name, warns)
+            for field in root.iter("fldSimple"):
+                order = next((v for k, v in field.items() if k.split("}")[-1] == "instr"), "")
+                if re.match(r"\s*(PAGE|NUMPAGES|SECTIONPAGES)\b", order, re.I):
+                    field.clear()
+            value = page_text(root)
+            if value:
+                texts[value] = None
+    return "\n\n### Top and bottom of the pages\n\n" + "\n\n".join(texts) if texts else ""
+
+
+def pipe_cell(value):
+    return " ".join(value.split()).replace("|", "\\|")
+
+
+def chart_text(root, name, warns):
+    title = root.find(".//title")
+    label = "".join(n.text or "" for n in title.iter() if n.tag in ("t", "v")) if title is not None else ""
+    rows = [["Series", "Category", "Value"]]
+    warning = f"{name} truncated at {CHART_ROWS} rows"
+    for series in root.iter("ser"):
+        if len(rows) > CHART_ROWS:
+            if warning not in warns:
+                warns.append(warning)
+            break
+        tx = series.find("tx")
+        legend = "".join(n.text or "" for n in tx.iter() if n.tag in ("t", "v")) if tx is not None else ""
+        points = {}
+        for axis in series:
+            if axis.tag not in ("cat", "val", "xVal", "yVal"):
+                continue
+            column = int(axis.tag in ("val", "yVal"))
+            for i, pt in enumerate(axis.iter("pt")):
+                key = pt.get("idx", str(i))
+                if key not in points and len(rows) + len(points) > CHART_ROWS:
+                    if warning not in warns:
+                        warns.append(warning)
+                    break
+                pair, value = points.setdefault(key, ["", ""]), pipe_cell(pt.findtext("v", ""))
+                # a category can have levels, such as month and year: the inner one comes first in the file
+                pair[column] = f"{value}, {pair[column]}" if column == 0 and pair[0] else value
+        if legend and not points and len(rows) <= CHART_ROWS:
+            points["0"] = ["", ""]
+        legend = pipe_cell(legend)
+        for pair in points.values():
+            rows.append([legend] + pair)
+            legend = ""
+    if len(rows) == 1 and not label:
+        if root.tag != "unreadable":
+            warns.append(f"no readable data in {name}")
+        return ""
+    return f"**Chart: {label.strip() or 'Untitled'}**\n\n" + oldoffice.table_lines(rows)
+
+
+def charts(z, names, warns, seen):
+    for name in names:
+        if name in seen or not re.fullmatch(r"(ppt|word|xl)/charts/chart[^/]*\.xml", name):
+            continue
+        if len(seen) >= CHART_COUNT:
+            warning = f"only the first {CHART_COUNT} charts were read"
+            if warning not in warns:
+                warns.append(warning)
+            break
+        seen.add(name)
+        table = chart_text(office_xml(z, name, warns), name, warns)
+        if table:
+            yield table
+
+
+def end_charts(z, folder, warns):
+    prefix = "\n\n### Charts"
+    for table in charts(z, (n for n in z.namelist() if n.startswith(folder)), warns, set()):
+        yield prefix + "\n\n" + table
+        prefix = ""
 
 
 def extract_pandoc(path, cfg):
@@ -1388,6 +1553,10 @@ def extract_pandoc(path, cfg):
 
     out = re.sub(r"!\[[^\]]*\]\(([^)\s]*)[^)]*\)", picture, out)
     out = re.sub(r"<img\s[^>]*?src=\"([^\"]*)\"[^>]*>", picture, out)
+    if ext == ".docx":
+        with zipfile.ZipFile(path) as z:
+            out += page_parts(z, warns)
+            out += "".join(end_charts(z, "word/", warns))
     return add_picture_flag(single(tidy(html_tables(out)), "pandoc", warns), len(texts))
 
 
@@ -1396,7 +1565,7 @@ SHEET_ROWS = 100_000      # per sheet. The text budget below is what really boun
 WORKBOOK_BYTES = 20 * 1024 * 1024
 
 
-def workbook_text(sheets, max_rows, pictures=None):
+def workbook_text(sheets, max_rows, pictures=None, charts_path=None):
     """Budget UTF-8 output across all sheets, including headings and picture notes."""
     from itertools import islice
     parts, warns = [], []
@@ -1443,6 +1612,11 @@ def workbook_text(sheets, max_rows, pictures=None):
                 if not append(prefix + "\n\n" + picture_note(text)):
                     break
                 count += 1
+        if charts_path and Path(charts_path).is_file():
+            with zipfile.ZipFile(charts_path) as z:
+                for block in end_charts(z, "xl/", warns):
+                    if not append(block):
+                        break
     result = single("".join(parts), "openpyxl" if pictures else "xlrd", warns)
     return add_picture_flag(result, count) if pictures else result
 
@@ -1455,7 +1629,7 @@ def extract_xlsx(path, cfg, max_rows=SHEET_ROWS):
         sheets = ((ws.title, ws.max_column or SHEET_COLUMNS,
                    ws.iter_rows(max_col=min(ws.max_column or SHEET_COLUMNS, SHEET_COLUMNS), values_only=True))
                   for ws in wb.worksheets)
-        return workbook_text(sheets, max_rows, lambda: picture_texts(path, cfg))
+        return workbook_text(sheets, max_rows, lambda: picture_texts(path, cfg), path)
     finally:
         wb.close()
 
@@ -1464,10 +1638,26 @@ def extract_xls(path, cfg, max_rows=SHEET_ROWS):
     import xlrd
     wb = xlrd.open_workbook(path, on_demand=True)
 
+    def row(sh, n):
+        values = sh.row_values(n, 0, min(sh.ncols, SHEET_COLUMNS))
+        for i, value in enumerate(values):
+            kind = sh.cell(n, i).ctype
+            if kind == xlrd.XL_CELL_DATE:
+                try:
+                    date = xlrd.xldate_as_datetime(value, wb.datemode)
+                    values[i] = date.time() if 0 <= value < 1 else date
+                except (ValueError, OverflowError, TypeError):
+                    pass
+            elif kind == xlrd.XL_CELL_BOOLEAN:
+                values[i] = bool(value)
+            elif kind == xlrd.XL_CELL_ERROR:
+                values[i] = xlrd.error_text_from_code.get(value, value)
+        return values
+
     def sheets():
         for i in range(wb.nsheets):
             sh = wb.sheet_by_index(i)
-            yield sh.name, sh.ncols, (sh.row_values(n, 0, min(sh.ncols, SHEET_COLUMNS)) for n in range(sh.nrows))
+            yield sh.name, sh.ncols, (row(sh, n) for n in range(sh.nrows))
             wb.unload_sheet(i)
 
     try:
@@ -1476,12 +1666,49 @@ def extract_xls(path, cfg, max_rows=SHEET_ROWS):
         wb.release_resources()
 
 
-def slide_paragraphs(xml):
+def slide_order(z, names, warns):
+    part = "ppt/presentation.xml"
+    if part not in z.NameToInfo:
+        return names
+    root = office_xml(z, part, warns)
+    links = relationships(z, part, warns)
+    ordered = []
+    for slide in root.findall("sldIdLst/sldId"):
+        rid = next((v for k, v in slide.items() if k.endswith("}id")), None)
+        target = links.get(rid)
+        if links and target not in z.NameToInfo:
+            raise ExtractionError("corrupt", f"the slide {target or rid} is missing in the file")
+        if target and target not in ordered:
+            ordered.append(target)
+    if not ordered:
+        warns.append("the order of the slides could not be read")
+        return names
+    return ordered          # any other slide in the file was deleted by its author
+
+
+def slide_paragraphs(root):
     paras = []
-    for p in re.findall(r"<a:p>.*?</a:p>|<a:p [^>]*>.*?</a:p>", xml, re.S):
-        line = html.unescape("".join(re.findall(r"<a:t>(.*?)</a:t>", p, re.S))).strip()
-        if line:
-            paras.append(line)
+    stack = [root]
+    while stack:
+        item = stack.pop()
+        if item.tag == "tbl":
+            rows = []
+            for row in item.findall("tr"):
+                cells = []
+                for cell in row.findall("tc"):
+                    merged = any(cell.get(k) in ("1", "true") for k in ("hMerge", "vMerge"))
+                    value = "" if merged else " ".join(
+                        "".join(t.text or "" for t in p.iter("t")) for p in cell.iter("p"))
+                    cells.append(pipe_cell(value))
+                rows.append(cells)
+            if rows:
+                paras.append(oldoffice.table_lines(rows))
+        elif item.tag == "p":
+            line = "".join(" " if t.tag == "br" else t.text or "" for t in item.iter() if t.tag in ("t", "br")).strip()
+            if line:
+                paras.append(line)
+        elif item.tag not in ("fld", "Fallback"):      # Fallback: the same shape again, for old programs
+            stack.extend(reversed(item))
     return paras
 
 
@@ -1489,26 +1716,79 @@ def extract_pptx(path, cfg):
     texts, warns = picture_texts(path, cfg)
     with zipfile.ZipFile(path) as z:
         files = set(z.namelist())
-        names = [n for n in files if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)]
-        names.sort(key=lambda s: int(re.search(r"(\d+)", s.rsplit("/", 1)[1]).group(1)))
-        pages = []
-        for i, name in enumerate(names, 1):
-            paras = slide_paragraphs(z.read(name).decode("utf-8", "replace"))
-            rels = name.replace("slides/", "slides/_rels/") + ".rels"
-            linked = re.findall(r'Target="([^"]+)"', z.read(rels).decode("utf-8", "replace")) if rels in files else []
+        names = [n for n in files if re.fullmatch(r"ppt/slides/slide[0-9]+\.xml", n)]
+        def slide_number(name):
+            digits = Path(name).stem.removeprefix("slide").lstrip("0")
+            return len(digits), digits, name
+
+        names.sort(key=slide_number)
+        pages, seen = [], set()
+        for i, name in enumerate(slide_order(z, names, warns), 1):
+            root = office_xml(z, name, warns, needed=True)
+            if root.tag != "sld":
+                raise ExtractionError("corrupt", f"{name} is not a slide")
+            paras = slide_paragraphs(root)
+            linked = relationships(z, name, warns).values()
+            paras.extend(charts(z, linked, warns, seen))
             paras += [picture_note(texts[Path(t).name]) for t in linked if "/media/" in t and Path(t).name in texts]
-            for notes in ("ppt/notesSlides/" + Path(t).name for t in linked if "/notesSlides/" in t):
-                if notes in files:
-                    xml = re.sub(r"<a:fld\b.*?</a:fld>", "", z.read(notes).decode("utf-8", "replace"), flags=re.S)
-                    said = slide_paragraphs(xml)
+            for notes in linked:
+                if notes in files and "/notesSlides/" in notes:
+                    root = office_xml(z, notes, warns)
+                    for field in root.iter("fld"):
+                        field.clear()
+                    said = slide_paragraphs(root)
                     paras += ["**Speaker notes:** " + "\n\n".join(said)] if said else []
-            body = "\n\n".join(paras)
-            pages.append({"n": i, "body": body, "plain": body, "flags": []})
-    res = {"engine": "pptx-xml", "page_count": len(pages), "pages": pages, "ocr_pages": [],
+            pages.append("\n\n".join(paras))
+    return add_picture_flag(slides(pages, "pptx-xml", warns), len(texts) if pages else 0)
+
+
+def slides(bodies, engine, warns):
+    pages = [{"n": i, "body": body, "plain": body, "flags": []} for i, body in enumerate(bodies, 1)]
+    res = {"engine": engine, "page_count": len(pages), "pages": pages, "ocr_pages": [],
            "languages": [], "warnings": warns, "unit": "Slide"}
     alltext = "\n".join(p["plain"] for p in pages)
     res["languages"] = [l for l, c in (("ara", count_arabic(alltext)), ("eng", count_latin(alltext))) if c > 20]
-    return add_picture_flag(res, len(texts)) if pages else res
+    return res
+
+
+def real_type(path):
+    """The ending that fits the content of a file named .doc or .ppt. Many are a newer format under an old name."""
+    with open(path, "rb") as f:
+        start = f.read(1024)
+    if start.startswith(b"PK"):
+        try:
+            with zipfile.ZipFile(path) as z:
+                names = set(z.namelist())
+        except zipfile.BadZipFile:
+            return None
+        return next((ext for part, ext in (("word/document.xml", ".docx"), ("ppt/presentation.xml", ".pptx"),
+                                           ("xl/workbook.xml", ".xlsx")) if part in names), None)
+    start = start.removeprefix(b"\xef\xbb\xbf").lstrip().lower()
+    if start.startswith(b"{\\rtf"):
+        return ".rtf"
+    return ".html" if re.match(rb"<(!doctype html|html|\?xml[^>]*>\s*<html)", start) else None
+
+
+def old_office(read, path):
+    try:
+        return read(Path(path).read_bytes())
+    except oldoffice.Locked:
+        raise ExtractionError("encrypted", "protected by a password")
+    except oldoffice.TooOld as e:
+        raise ExtractionError("unsupported", f"{e}. Save it in a current format")
+    except (oldoffice.Damaged, IndexError, struct.error, RecursionError) as e:
+        raise ExtractionError("corrupt", f"cannot be read as an Office 97 to 2003 file: {e}")
+
+
+def extract_doc(path, cfg):
+    body, notes = old_office(oldoffice.doc_text, path)
+    return single(tidy("\n\n".join([body] + [f"{title}\n\n{text}" for title, text in notes])), "docweb doc reader")
+
+
+def extract_ppt(path, cfg):
+    pages = ["\n\n".join(shown + (["**Speaker notes:** " + "\n\n".join(said)] if said else []))
+             for shown, said in old_office(oldoffice.ppt_slides, path)]
+    return slides(pages, "docweb ppt reader", [])
 
 
 def extract_eml(path, cfg):
@@ -1660,6 +1940,10 @@ def extract(path, kind, cfg, ocr_allowed=True):
         return extract_xls(path, cfg)
     if kind == "pptx":
         return extract_pptx(path, cfg)
+    if kind == "doc":
+        return extract_doc(path, cfg)
+    if kind == "ppt":
+        return extract_ppt(path, cfg)
     if kind == "eml":
         return extract_eml(path, cfg)
     if kind == "image":

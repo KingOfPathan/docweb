@@ -171,6 +171,10 @@ class Register:
         self.con.execute("INSERT OR REPLACE INTO state (key, value) VALUES (?,?)", (key, json.dumps(value)))
         self.con.commit()
 
+    def forget_state(self, key):
+        self.con.execute("DELETE FROM state WHERE key=?", (key,))
+        self.con.commit()
+
     def get_state(self, key, default=None):
         r = self.con.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
         return json.loads(r["value"]) if r else default
@@ -205,7 +209,7 @@ class SearchIndex:
         self.con.execute("DELETE FROM pages WHERE file_id=?", (file_id,))
         self.con.commit()
 
-    def search(self, query, limit=50, file_id=None, offset=0):
+    def search(self, query, limit=50, file_id=None, offset=0, types=()):
         if self.con is None:
             raise sqlite3.OperationalError("Search index unavailable")
         q = to_fts_query(query)
@@ -214,6 +218,9 @@ class SearchIndex:
         scope = " AND file_id=?" if file_id is not None else ""
         order = "page, rowid" if scope else "score, file_id, page, rowid"
         args = [q, file_id] if scope else [q]
+        if types:                # here and not afterwards, because the limit would cut matches off. LIKE takes capitals as equal
+            scope += " AND (" + " OR ".join(["rel_path LIKE ?"] * len(types)) + ")"
+            args += ["%" + t for t in types]
         return self.con.execute(
             "SELECT file_id, page, rel_path, original, snippet(pages, 0, '[', ']', ' ... ', 24) AS snip,"
             " bm25(pages) AS score FROM pages WHERE pages MATCH ?"

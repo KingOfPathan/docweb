@@ -40,10 +40,10 @@ def worker_health(cfg):
         return {"status": "no_register"}
     try:
         reg = Register(cfg["state_dir"], readonly=True)
-        hb = reg.get_state("heartbeat") or {}
+        hb = dict(reg.get_state("heartbeat") or {})
         late = any(overdue(cfg, reg))
         reg.con.close()
-    except sqlite3.Error as e:
+    except (sqlite3.Error, ValueError, TypeError, AttributeError) as e:      # also a register that opens and holds nonsense
         return {"status": "register_error", "error": type(e).__name__}
     age = _age(hb.get("ts"))
     limit = int(cfg.get("health_max_age_minutes", 15)) * 60

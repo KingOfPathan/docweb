@@ -152,6 +152,28 @@ class StableChannelTests(unittest.TestCase):
                 self.assertEqual("push ghcr.io/someone/docweb:stable" in pushed, moved)
 
 
+class ReleaseApprovalTests(unittest.TestCase):
+    """1.15.0: nothing is published before the owner approved. GitHub holds back a job that names a protected environment."""
+
+    def test_every_job_that_can_publish_waits(self):
+        jobs = yaml.load((ROOT / ".github/workflows/release.yml").read_text("utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        self.assertEqual({name: job.get("environment") for name, job in jobs.items()}, {"release": "release"})
+        for file in (ROOT / ".github/workflows").glob("*.yml"):
+            if file.name != "release.yml":
+                self.assertNotRegex(file.read_text("utf-8"), r"(packages|contents): write|docker push|gh release (create|upload)")
+
+    @unittest.skipUnless(shutil.which("awk"), "needs awk")
+    def test_notes_are_this_version_only(self):
+        steps = yaml.load((ROOT / ".github/workflows/release.yml").read_text("utf-8"), Loader=yaml.BaseLoader)["jobs"]["release"]["steps"]
+        run = next(s["run"] for s in steps if s.get("name") == "Publish release")
+        lines = "\n".join(line for line in run.splitlines() if "notes.md" in line and "gh release" not in line)
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "CHANGELOG.md").write_text("# Changelog\n\n## 1.2.10 (x)\n\nten\n\n## 1.2.1 (x)\n\none\n\n## 1.2.0 (x)\n\nzero\n", "utf-8")
+            for version, expected in (("1.2.1", "one"), ("1.2.10", "ten"), ("9.9.9", "Changes: see CHANGELOG.md.")):
+                subprocess.run(["sh", "-ec", lines], cwd=tmp, check=True, env=dict(os.environ, VERSION=version))
+                self.assertEqual(Path(tmp, "notes.md").read_text("utf-8").split("To install")[0].strip(), expected)
+
+
 class InstallFormReleaseTests(unittest.TestCase):
     """1.12.0: the install form is attached to a release and shown as a web page only after the release was built."""
 

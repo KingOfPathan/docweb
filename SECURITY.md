@@ -20,6 +20,7 @@ Read this before you give it confidential folders.
 - **Nothing is encrypted on the disk** by DocWeb. Use an encrypted dataset if you need that.
 - **No two-factor sign in and no single sign on.**
 - **The audit trail holds personal data:** who signed in, searched and opened what. Decide how long you keep it.
+- **The error log holds names.** **Download everything** under **System** has the names of files and folders in it. **Download without names** replaces the ones DocWeb knows with codes, so look through it before you pass it on. Both leave out passwords, document text, searched words and network addresses. A program's message can quote a few letters of a document.
 - **Erasing a document is your task.** DocWeb deletes nothing. Remove the copies, the entry in `_Retired` and old snapshots yourself. See section 9.3 of [docs/TECHNICAL.md](docs/TECHNICAL.md).
 - **No outside security firm has examined DocWeb.** It comes without warranty, see [LICENSE](LICENSE).
 
@@ -29,6 +30,6 @@ More in section 6 of [docs/GUIDE.md](docs/GUIDE.md) and section 9 of [docs/TECHN
 
 Please report security problems privately: open the **Security** tab of this repository and press **Report a vulnerability**. If there is no such button, open an issue that says only that you found a security problem, without any details, and wait for an answer.
 
-Never attach real documents, text copies, `register.db`, `control.db`, logs, `ftc.yaml`, your filled-in `install.yaml` or screenshots with names. Describe the problem with a made-up document.
+Never attach real documents, text copies, `register.db`, `control.db`, logs with names, `ftc.yaml`, your filled-in `install.yaml` or screenshots with names. Describe the problem with a made-up document.
 
 This is a spare-time project. Only the latest version gets fixes, and there is no promised response time.

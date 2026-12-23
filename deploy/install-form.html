@@ -232,8 +232,10 @@ function build(template, v) {
   const q = s => JSON.stringify(dollars(s));                     // valid as a quoted YAML text
   const mounts = v.folders ? v.folders.map(f => [f, "/shares" + f.slice(v.root.length)]) : [[v.root, "/shares"]];
   const lines = [];
+  let inNotes = false;
   for (const line of template.split(/\r?\n/)) {
-    if (/^\s*#/.test(line)) continue;                            // the notes for filling it in by hand
+    if (/^\S/.test(line) && !line.startsWith("#")) inNotes = line.startsWith("x-notes:");
+    if (!inNotes && /^\s*#/.test(line)) continue;
     let m = /^(\s*)- "\/mnt\/POOL:\/shares(:ro)?"$/.exec(line);
     if (m) { for (const [from, to] of mounts) lines.push(m[1] + "- " + q(from + ":" + to + (m[2] || ""))); continue; }
     m = /^(\s*)- \/mnt\/POOL\/(TextLibrary|apps\/docweb)([^\s:]*):(\S+)/.exec(line);

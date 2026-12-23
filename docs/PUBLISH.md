@@ -51,19 +51,21 @@ Builds of a private repository use the free allowance of your account. Storing i
 ## 4. Public, after the tests
 
 1. Go through sections 1 and 2 again.
-2. Make a **new** repository `docweb`, **Public**, and do steps 2 to 5 of section 3 there with the release that passed your tests.
-3. On your profile open **Packages**, **docweb**, **Package settings**, **Change visibility**, **Public**. A public image [cannot be made private again](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility).
-4. In the repository open **Settings**, **Advanced Security** (**Code security** in some accounts) and switch on **Private vulnerability reporting**. Only public repositories have it. Without it the button named in `SECURITY.md` is missing.
-5. On your NAS change `docweb-test` to `docweb` in the line `x-image`, so it reads `ghcr.io/NAME/docweb:stable`. Settings and users stay. A public image needs no sign in, and TrueNAS finds new versions by itself.
-6. For the install form as a web page open **Settings**, **Pages** and choose **GitHub Actions** under **Source**. The page hosts both YAML files and shows the limited form of the newest release and is renewed after every complete build. A private repository has no page. Change the address of the page in `README.md`, `docs/INSTALL.md`, `docs/GUIDE.md` and `docs/WALKTHROUGH.md`, including the release links to your own.
-7. Delete the token on GitHub and the sign in on TrueNAS. Delete the repository `docweb-test` and its package when you no longer need them.
+2. Make a **new** repository `docweb`, **Public**, and do steps 2 and 3 of section 3 there with the release that passed your tests.
+3. Let nothing be published without you. In the repository open **Settings**, **Environments**, **New environment**, name `release`. Tick **Required reviewers**, add yourself and save. Under **Deployment branches and tags** choose **Selected branches and tags** and add the tag rule `v*`. From then on every build waits until you press **Review deployments**, **Approve and deploy** under **Actions**. Until then no image is published and `stable` does not move. Without this environment builds start at once. A private repository of a free account does not offer the reviewer. Whoever controls your GitHub account can approve too, so switch on two-factor sign in.
+4. Make the release and watch the build, steps 4 and 5 of section 3.
+5. On your profile open **Packages**, **docweb**, **Package settings**, **Change visibility**, **Public**. A public image [cannot be made private again](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility).
+6. In the repository open **Settings**, **Advanced Security** (**Code security** in some accounts) and switch on **Private vulnerability reporting**. Only public repositories have it. Without it the button named in `SECURITY.md` is missing.
+7. On your NAS change `docweb-test` to `docweb` in the line `x-image`, so it reads `ghcr.io/NAME/docweb:stable`. Settings and users stay. A public image needs no sign in, and TrueNAS finds new versions by itself.
+8. For the install form as a web page open **Settings**, **Pages** and choose **GitHub Actions** under **Source**. The page hosts both YAML files and shows the limited form of the newest release and is renewed after every complete build. A private repository has no page. Change the address of the page in `README.md`, `docs/INSTALL.md`, `docs/GUIDE.md` and `docs/WALKTHROUGH.md`, including the release links to your own.
+9. Delete the token on GitHub and the sign in on TrueNAS. Delete the repository `docweb-test` and its package when you no longer need them.
 
 ## Every later version
 
 Every version needs its own number. A version that was published is never replaced, the build refuses it. Test it in the private repository first.
 
 1. Upload the files of the new release folder over the old ones, and delete files that are no longer in it.
-2. Make a release with the new tag.
+2. Make a release with the new tag. Approve it under **Actions**, if you set that up. The release page is visible before that, its installation files and the image are not.
 3. When the build has passed, it moves the tag `stable` to the new version. NAS that use `stable` then show **Update available**. A version with a letter part, such as `v1.13.0-rc1`, never moves `stable`, so you can try it first by its number.
 
 ## What the build checks
