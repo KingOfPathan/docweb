@@ -87,7 +87,7 @@ collections:
 - **Same name twice:** entries with the same name are merged into one collection with several folders. The web page says so when you add a folder under an existing name.
 - **Changing the folder list** of a collection that already has documents (one folder to several, or removing a folder) stops that collection, with an alert, until `migrate-register` is run. Adding another folder to a collection that already has several needs nothing.
 
-If a dataset is locked or not mounted, **Admin** shows the problem. DocWeb holds missing files and retires nothing from that dataset. It must have read the folder completely once before, with the dataset there. Unlock or mount it and restart the app.
+If a dataset is locked or not mounted, the start page reports missing originals. DocWeb holds missing files and retires nothing from that dataset. It must have read the folder completely once before, with the dataset there. Unlock or mount it and restart the app.
 
 ### Adding a folder later
 
@@ -144,7 +144,7 @@ If search reports an unavailable index, the named collection could not be search
 
 Retired copies are removed from search and catalogs. Nothing is deleted. If the same file comes back, it is converted again and becomes active. Retired files are kept until someone decides to remove them.
 
-**Mass-retirement guard:** if more than 10 sources and more than 20% of a collection disappear in one scan (`retire_guard_min`, `retire_guard_ratio`), or more than 25 in any case (`retire_guard_max`), nothing is retired. Smaller losses are retired at once, and can be taken back from `_Retired`. The Home page shows the hold. After checking the folder, press "allow retirement once" or run `allow-retire "Collection"`. The release counts for the next scan of that collection only, used or not. If the files come back, the hold clears by itself at the next complete scan.
+**Mass-retirement guard:** if more than 10 sources and more than 20% of a collection disappear in one scan (`retire_guard_min`, `retire_guard_ratio`), or more than 25 in any case (`retire_guard_max`), nothing is retired. Smaller losses are retired at once, unless they disappeared together with a known dataset that is not mounted, and can be taken back from `_Retired`. The Home page shows the hold. After checking the folder, press "They were deleted on purpose" or run `allow-retire "Collection"`. The release counts for the next scan of that collection only, used or not. If the files come back, the hold clears by itself at the next complete scan.
 
 ## 4. Daily operation
 

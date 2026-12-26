@@ -54,7 +54,7 @@ services:
   worker:
     <<: *hardening
     pids_limit: 1024
-    image: docweb:1.15.0
+    image: docweb:1.16.0
     pull_policy: never
     container_name: docweb-worker
     restart: unless-stopped
@@ -89,7 +89,7 @@ services:
   web:
     <<: *hardening
     pids_limit: 256
-    image: docweb:1.15.0
+    image: docweb:1.16.0
     pull_policy: never
     container_name: docweb-web
     restart: unless-stopped

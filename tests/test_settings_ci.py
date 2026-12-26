@@ -207,6 +207,6 @@ class LineEndingTests(unittest.TestCase):
 
     def test_no_windows_line_endings(self):
         crlf = [str(f.relative_to(ROOT)) for f in ROOT.rglob("*")
-                if f.is_file() and f.suffix not in (".png", ".woff2", ".ico", ".pyc") and ".git" not in f.parts
+                if f.is_file() and f.suffix not in (".png", ".pdf", ".woff2", ".ico", ".pyc") and ".git" not in f.parts
                 and b"\r\n" in f.read_bytes()]
         self.assertEqual(crlf, [])

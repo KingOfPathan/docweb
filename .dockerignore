@@ -1,4 +1,7 @@
 *
 !ftc
 !CHANGELOG.md
+!docs/pdf/*.pdf
+!docs/images/19-app.png
+!docs/images/2[0-4]-*.png
 **/__pycache__

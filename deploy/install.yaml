@@ -12,7 +12,7 @@
 # Is port 8095 taken by another app? Then change the first 8095 under "ports" and the one under "x-portals".
 #
 # Updates: "stable" always means the newest version. TrueNAS then shows "Update available" for the app, and
-# its Update button loads it. To stay on one version, write its number instead, for example docweb:1.15.0.
+# its Update button loads it. To stay on one version, write its number instead, for example docweb:1.16.0.
 # All steps: docs/INSTALL.md
 
 x-image: &image ghcr.io/OWNER/docweb:stable

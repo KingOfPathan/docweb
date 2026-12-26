@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.16.0 (26 Dec 2026)
+
+**The guides are inside DocWeb.**
+
+- **Guides** in the menu, for everyone who can sign in: the walkthrough, the technical document and six diagrams. Open them in the browser or download them. They need no internet and always fit the installed version.
+- **New diagrams** show how DocWeb works, how folders and collections belong together, what happens to a new file, the parts of the app, the checks in a scan and how a page of a PDF is read.
+- The screenshots in the walkthrough are new and show the present pages.
+- The walkthrough says more exactly when a new file can be found: usually 2 to 17 minutes after you save it, plus the time to read it.
+- Corrected in the guides: when DocWeb holds missing files and asks, where the message stands (on the start page) and the name of its button.
+
+Nothing to set and nothing to do after the update. No document is read again because of it. Existing installations need no change in the settings or the Compose file. The register format is unchanged. You can go back to 1.15.0 by its version number.
+
 ## 1.15.0 (23 Dec 2026)
 
 **Finds more, and helps when something goes wrong.**

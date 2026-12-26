@@ -197,7 +197,7 @@ For the normal installation there is no address in the YAML. The certificate sta
 | The page does not open | Check the address and port. Use `https://` on the same network as the NAS. Wait two minutes after the first start |
 | The code is not accepted | After a restart there is a new code. Use the last one in the log |
 | The folder is not in the list, or is empty | Check the path and capitals. For the whole folder, restart after adding a dataset. For listed folders, check both lines as in A3 |
-| **Admin** shows a locked or unmounted dataset | DocWeb holds the missing files. It retires nothing from that dataset. Unlock or mount it and restart the app |
+| The start page reports missing originals, and a dataset may be locked or not mounted | DocWeb holds the missing files. It retires nothing from that dataset, if it read the folder completely once before. Unlock or mount it and restart the app |
 | Documents stay at "Waiting for night OCR" | Expected for scans with more than five pages |
 
 See **Reinstall or move settings** in A3. Reinstalling keeps existing settings. To change the company name or OCR settings, edit `config/ftc.yaml` while stopped and restart.
@@ -251,7 +251,7 @@ chmod 0700 "$DATA"/control "$DATA"/certs && chmod 0750 "$DATA"/config "$DATA"/re
 openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes -keyout "$DATA/certs/docweb.key" -out "$DATA/certs/docweb.crt" \
   -subj "/CN=docweb.local" -addext "subjectAltName=IP:$ADDRESS"
 chmod 0600 "$DATA/certs/docweb.key"
-docker build -t docweb:1.15.0 .
+docker build -t docweb:1.16.0 .
 ```
 
 The browser warns about this certificate until you add `docweb.crt` to the trusted certificates of your computers.

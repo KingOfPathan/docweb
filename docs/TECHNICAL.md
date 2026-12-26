@@ -1,6 +1,6 @@
 # DocWeb technical document
 
-For DocWeb 1.15.0. Readers: administrators, security reviewers and developers.
+For DocWeb 1.16.0. Readers: administrators, security reviewers and developers.
 
 To install, read [INSTALL.md](INSTALL.md). To learn the program step by step, read [WALKTHROUGH.md](WALKTHROUGH.md). For the daily commands, read [GUIDE.md](GUIDE.md).
 
@@ -50,27 +50,9 @@ Four promises decide the design:
 
 ## 2. Architecture
 
-```text
-  your file shares                        one machine
- +------------------+      +---------------------------------------------+
- | Documents/...    |----->| docweb-worker          NO NETWORK           |
- | originals        |<-----| scan, convert, OCR, write copies            |
- | + "Full Text.md" |      +-------+-----------------------------^-------+
- +--------+---------+              | writes                      | reads
-          | read only              v                             | requests
-          |                +---------------+   +-----------------+-------+
-          |                | TextLibrary/  |   | register/   control/    |
-          |                | text copies   |   | databases   users,      |
-          |                +-------+-------+   | and search  requests    |
-          |                        | read only +-----------+-------------+
-          |                        v                       v
-          |                +---------------------------------------------+
-          +--------------->| docweb-web             port 8095, HTTPS     |
-                           | search, reading, administration             |
-                           +----------------------^----------------------+
-                                                  |
-                                        browsers in your network
-```
+![How DocWeb is built: the web page reads, the worker without network writes, and requests pass through control.db](images/19-app.png)
+
+An arrow points from the part that acts to what it reads or writes.
 
 | Part | Process | Network | Writes to |
 |---|---|---|---|
@@ -85,7 +67,7 @@ In the normal installation `/mnt` appears at `/host` with `rslave` propagation f
 
 Stop DocWeb before locking or exporting any pool it uses. TrueNAS may leave it running. If you see **Waiting for the settings folder**, unlock or import the pool and check the path. DocWeb waits without creating replacement settings. If the Text Library or its hidden `.docweb-library` marker is missing, writes wait. Bring back the original library with its marker before restarting.
 
-Both run from one image. They never talk to each other directly. When an administrator presses a button, the web part stores a request in `control.db`. The worker looks there about every 20 seconds, does the work and stores the result.
+Both run from one image. They never talk to each other directly. When an administrator presses a button, the web part stores a request in `control.db`. The worker looks there between documents and about every 20 seconds when idle, does the work and stores the result.
 
 Why two parts: a document is untrusted input, and the programs that open it (Poppler, Tesseract, pandoc) are large. If a hostile document took over the worker, it would have no network to send anything to. If the web part were taken over, it could read what it shows, but could not change originals, copies or the register.
 
@@ -123,7 +105,9 @@ The file `/opt/ftc/PACKAGES.txt` in the image lists the exact versions. There is
 
 ### 3.1 The cycle
 
-Every `scan_minutes` (15) the worker walks through all configured folders.
+Every `scan_minutes` (15) the worker walks through all configured folders. The picture shows one new or changed file. A file that DocWeb knows and that did not change is left alone.
+
+![The way of one file through a scan, with the checks that stop it](images/23-cycle.png)
 
 1. **Check the folder.** It must exist, lie inside the shares, sit on a mounted folder (`require_mounts`), and not be empty while the register knows documents in it. Otherwise nothing is done for this folder and an alert is shown. This is the protection against a disconnected disk looking like "all documents deleted". Datasets inside the folder are remembered from the last complete scan. Files that vanish together with one of them are held until it is back or an administrator allows it.
 2. **Find candidates.** Files with a known extension. Skipped: symbolic links, hidden files, `~$` lock files, recycle bins, snapshot folders, `_Retired`, `_Reports`, files that match `exclude`, and DocWeb's own copies.
@@ -158,7 +142,9 @@ There is no file system notification. A new document is found at the next scan, 
 
 ### 3.3 Decisions for a PDF page
 
-Every page is decided on its own, so one PDF can mix digital and scanned pages.
+Every page is decided on its own, so one PDF can mix digital and scanned pages. The picture shows the main questions, the list below has the exact rules.
+
+![The questions DocWeb asks about a page of a PDF](images/24-pdf-page.png)
 
 Before the pages are read, DocWeb looks at the Arabic fonts inside the PDF. Some PDF programs embed an Arabic font with a letter table (ToUnicode) that names only part of the letter shapes, many of them wrongly. The font file itself still knows which shape belongs to which letter (its `cmap` and `GSUB` tables). DocWeb reads those and compares. Only when the font proves at least two letters of the table wrong (correct tables showed none), or the table calls a stretching stroke a letter, does DocWeb write a corrected table into a temporary copy of the PDF and read the copy. In a table that is right, DocWeb changes only one thing: a lam-alef written as two letters becomes the one lam-alef character, which means the same, because Poppler swaps the two letters otherwise. Shapes that no table explains keep their old entry, unless their outline in the font is a low flat stroke on the baseline: those are stretching strokes (kashida), and they are left out. The original file is never changed. Pages read this way carry the note "arabic letters read from the embedded fonts". If the copy cannot be written or read, the original is read as before. Also read as before: PDFs over 64 MB, encrypted ones, fonts that share a table, and fonts whose objects sit in compressed object streams or exist twice because the file was saved again. Reading font tables is limited in size and work, so a damaged or hostile font cannot slow the worker down.
 
@@ -396,7 +382,7 @@ source_sha256: "4643871413c4..."
 source_size_bytes: 1204
 source_modified: "2026-12-17T02:11:39+00:00"
 processed_at: "2026-12-17T02:12:03+00:00"
-processor: "ftc 1.15.0"
+processor: "ftc 1.16.0"
 extraction: "pdftotext, pdftotext 22.12.0, tesseract 5.3.0, pandoc 2.17.1"
 page_count: 2
 ocr_pages: []
@@ -490,6 +476,7 @@ Readers see connections only to documents they may open.
 | `/text`, `/original` | users | The plain text, the original file |
 | `/connections` | users | Map of one document, editions, identical files |
 | `/problems` | users | Everything that needs a person |
+| `/guides`, `/guide` | users | Walkthrough, this document and the diagrams, to open or download. Only the files in the list `GUIDES` of `ftc/web.py`, which are part of the image |
 | `/folders`, `/folders/add`, `/folders/place` | admins | Collections, and the place of their second copies |
 | `/admin`, `/reports` | admins | State, activity, requests, users, audit trail, reports |
 | `/healthz` | no sign in | State for monitoring, without names or counts |
@@ -656,8 +643,8 @@ All promises, pages and commands are the same on every platform.
 **Without Python on the machine**, build the image first and run the setup inside it. Replace `/mnt/user` by the folder that holds both your shares and the future DocWeb folder. It must be the same path on both sides:
 
 ```sh
-docker build -t docweb:1.15.0 .
-docker run --rm -it -v "$PWD":/package:ro -v /mnt/user:/mnt/user docweb:1.15.0 python3 /package/deploy/setup.py
+docker build -t docweb:1.16.0 .
+docker run --rm -it -v "$PWD":/package:ro -v /mnt/user:/mnt/user docweb:1.16.0 python3 /package/deploy/setup.py
 ```
 
 ### 12.4 Linux server with Docker
@@ -839,7 +826,7 @@ For normal setup also preserve the live `setup` volume. Restoring the saved user
 `https://<address>:8095/healthz` gives JSON without a sign in:
 
 ```json
-{"status": "ok", "heartbeat_age_s": 12, "last_cycle_age_s": 340, "paused": false, "version": "1.15.0"}
+{"status": "ok", "heartbeat_age_s": 12, "last_cycle_age_s": 340, "paused": false, "version": "1.16.0"}
 ```
 
 | `status` | HTTP | Meaning |

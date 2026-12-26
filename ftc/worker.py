@@ -600,7 +600,7 @@ class Worker:
             self.reg.set_state(f"retire_hold:{name}", {"count": len(held), "ts": iso()})
             self.reg.event("retire_held", f"{len(held)} sources disappeared together with a dataset that is not mounted"
                            f" ({', '.join(m for m in lost if any(r['share_rel'].startswith(m) for r in held))}). Their copies stay."
-                           " Unlock or mount it and restart the app. If it is gone for good, allow it from Admin or with"
+                           " Unlock or mount it and restart the app. If it is gone for good, allow it on the start page or with"
                            f" 'python3 -m ftc allow-retire \"{name}\"'.", "ERROR", name)
         for s_ in done:      # a lost one stays known as long as files of it are out of reach, also if the walk still saw them
             old = [m for m in self.reg.get_state("mounts:" + s_["path"]) or [] if m + "/" in lost
@@ -630,7 +630,7 @@ class Worker:
             if big and not allowed:
                 self.reg.set_state(f"retire_hold:{name}", {"count": len(missing) + len(held), "ts": iso()})
                 self.reg.event("retire_held", f"{len(missing)} of {considered} sources disappeared at once. Nothing"
-                               " was retired. Check the folder, then allow it from Admin or with"
+                               " was retired. Check the folder, then allow it on the start page or with"
                                f" 'python3 -m ftc allow-retire \"{name}\"'.", "ERROR", name)
                 return
             if not held and len(complete) == len(coll["sources"]):

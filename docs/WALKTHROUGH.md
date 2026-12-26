@@ -2,6 +2,8 @@
 
 A guided tour with pictures, from the first sign in to daily use. The company, the people and the documents in the pictures are made up.
 
+![How DocWeb works in four steps](images/20-how-it-works.png)
+
 | Part | For | Time |
 |---|---|---|
 | A. Before you start | the person who installs | 10 minutes |
@@ -35,6 +37,8 @@ Only if you want to restrict access, open the [limited install form](https://kin
 ### A2. Plan your collections
 
 A **collection** is a group of folders that the same people may read. Think about this before you click, because the name of a collection cannot be changed later.
+
+![Folders form collections, and collections decide who can read what](images/21-collections.png)
 
 | Question | Good answer |
 |---|---|
@@ -81,13 +85,15 @@ With **Only the folders I list here**, paste the path of a folder outside the li
 
 Stop DocWeb before locking or exporting any pool it uses. TrueNAS may leave it running. If you see **Waiting for the settings folder**, unlock or import the pool and check the path. DocWeb waits without creating replacement settings. If the Text Library or its hidden `.docweb-library` marker is missing, writes wait. Bring back the original library with its marker before restarting.
 
-Check **Admin** if a folder disappears. If a dataset is locked or not mounted, DocWeb holds the missing files. Nothing from it is retired. Unlock or mount it and restart the app.
+Look at the start page if a folder disappears. If a dataset is locked or not mounted, DocWeb holds the missing files and retires nothing from it. For that it must have read the folder completely once before, with the dataset there. Unlock or mount it and restart the app. If the dataset is gone for good, see D3.
 
 ### B4. Watch it work
 
 ![The list of collections](images/04-folders.png)
 
-The first documents appear within a minute or two. The bar shows green for finished, red for problems.
+![From a new file to a search result](images/22-from-file-to-search.png)
+
+After you add a collection, the first documents appear within a minute or two. A file that you save later is found at the next look into the folder, usually after 2 to 17 minutes. The bar shows green for finished, red for problems.
 
 **Scans with more than five pages wait for the night.** That is intended, so the machine stays fast by day. Such documents show "Waiting for night OCR".
 
@@ -124,8 +130,6 @@ This is what Ben sees. Letters and Finance do not exist for him, not in search, 
 
 ### C1. The start page
 
-### B2. The first start
-
 ![The start page in use](images/05-home.png)
 
 Search in the middle, your collections below, then the documents you opened and the new ones. Press the key `/` on any page to jump into the search box.
@@ -159,7 +163,7 @@ Every result shows the page and the sentence. Click the sentence to open the doc
 
 ![A document](images/07-document.png)
 
-- The numbers above the text jump to a page.
+- **Previous page** and **Next page** above the text turn the pages. Long documents open one page at a time.
 - **Copy file path** gives the path for Windows Explorer.
 - **File details** at the bottom tells you how the text was made.
 
@@ -187,13 +191,17 @@ To make this work well, put numbers in file names, with "No." before small ones:
 
 ![Browsing a collection](images/11-browse.png)
 
-The same folders as on the share. Filter by name, state, scans or Arabic.
+The same folders as on the share. Filter by name, file type, state, scans or Arabic.
 
 ### C8. On a phone
 
 <img src="images/14-phone.png" alt="Search on a phone" width="300">
 
 The same page in your office network. Use **Open** to see a PDF.
+
+### C9. The guides
+
+**Guides** in the menu holds this walkthrough, the technical document and all diagrams, for everyone who can sign in. Press **Open** or click a diagram to look at it, **Download** to keep it. No internet is needed.
 
 ---
 
@@ -214,7 +222,7 @@ The same page in your office network. Use **Open** to see a PDF.
 
 If a spreadsheet was truncated, open the original. The copy includes up to 100,000 rows and 100 columns per sheet, with 20 MB of text for the whole workbook.
 
-In the picture, "low ocr confidence 52" is a letter that was out of focus. The right answer is a new scan.
+In the picture, "low ocr confidence 53" is a letter that was out of focus. The right answer is a new scan.
 
 **This page does not show everything.** A page with stamps, folds or a poor copy can lose words without a warning. Open a few random scans every month and compare them with the originals.
 
@@ -235,10 +243,10 @@ Below are the latest activity, requests, users, and who opened or searched what.
 
 ### D3. The message that needs a decision
 
-If more than 10 documents **and** more than a fifth of a collection vanish at once, DocWeb stops and asks. Nothing was moved yet.
+If more than 25 documents vanish at once, or more than 10 that are also more than a fifth of the collection, DocWeb stops and asks. It also asks when files vanish together with a dataset. Nothing was moved yet.
 
 - Was a disk offline, or was a folder moved by mistake? Put it right. The message goes away by itself.
-- Was it really meant? Press **allow retirement once**. The text copies move to `_Retired`.
+- Was it really meant? Press **They were deleted on purpose**. The text copies move to `_Retired`.
 
 ### D4. Once a month
 

@@ -1,8 +1,8 @@
 /* ftc web page. Offline by rule: the font is served from here, nothing is loaded from outside.
    Design system (ui-ux-pro-max, knowledge base): slate neutrals, knowledge blue, one action blue, hairlines instead of shadows.
    Sizes 12 13 14 16 18 24 32 40, spacing in steps of 4, corners 8 and 12. One extra colour per collection. */
-@font-face { font-family: "Atkinson Hyperlegible"; font-weight: 400; font-display: swap; src: url(atkinson-400.woff2?v=1.15.0) format("woff2"); }
-@font-face { font-family: "Atkinson Hyperlegible"; font-weight: 700; font-display: swap; src: url(atkinson-700.woff2?v=1.15.0) format("woff2"); }
+@font-face { font-family: "Atkinson Hyperlegible"; font-weight: 400; font-display: swap; src: url(atkinson-400.woff2?v=1.16.0) format("woff2"); }
+@font-face { font-family: "Atkinson Hyperlegible"; font-weight: 700; font-display: swap; src: url(atkinson-700.woff2?v=1.16.0) format("woff2"); }
 :root {
   --ink: #1e293b; --soft: #475569; --line: #e2e8f0; --edge: #718096; --paper: #f8fafc; --sheet: #ffffff; --muted: #eaeff3; --muted-2: #d8e0e8;
   --deep: #1a2f74; --deep-2: #2b4391; --on-deep: #d6def5; --blue: #2563eb; --blue-dark: #1d4ed8; --tint: #eef4ff; --ring: #b45309;
@@ -70,6 +70,12 @@ main { padding: 28px 32px 72px; max-width: 1400px; margin: 0 auto; }
 .top { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 14px 24px; margin-bottom: 20px; }
 .top > div:first-child { min-width: 0; flex: 1 1 380px; } .top h1 { display: flex; align-items: center; gap: 12px; } .top h1 > span:last-child { min-width: 0; }
 .top p { margin: 6px 0 0; color: var(--soft); }
+.guides { list-style: none; padding: 0; margin: 0 0 26px; display: grid; gap: 12px; }
+.guides li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--sheet); }
+.guides b, .guides span { display: block; } .guides span { font-size: 14px; color: var(--soft); }
+.guides.pictures { grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); }
+.guides.pictures a:not(.button) { flex: 0 0 100%; } .guides.pictures img { display: block; width: 100%; height: 170px; object-fit: contain; }
+.guides.pictures div { flex: 1 1 150px; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .crumbs { display: flex; flex-wrap: wrap; margin-bottom: 6px; overflow-wrap: anywhere; } .crumbs i { color: var(--edge); font-style: normal; margin: 0 8px; }
 form.inline { display: inline; margin: 0; }
@@ -94,7 +100,7 @@ label { font-size: 14px; } label:has(.suggest) { position: relative; } .check { 
 
 /* home */
 .hero { margin: -28px 0 32px; padding: 64px 0 44px; text-align: center; color: #fff; position: relative; isolation: isolate; }
-.hero::before { content: ""; position: absolute; z-index: -1; inset: 0 calc(50% - 50cqw); background: var(--deep) url(waves.svg?v=1.15.0) center / max(100%, 1500px) 100% no-repeat; }
+.hero::before { content: ""; position: absolute; z-index: -1; inset: 0 calc(50% - 50cqw); background: var(--deep) url(waves.svg?v=1.16.0) center / max(100%, 1500px) 100% no-repeat; }
 .hero h1 { font-size: 40px; margin-bottom: 20px; }
 .hero form { position: relative; display: flex; max-width: 720px; margin: 0 auto; background: #fff; border-radius: 14px; padding: 7px; box-shadow: 0 10px 30px rgb(4 10 40 / .4); }
 .hero form .icon { position: absolute; left: 21px; top: 22px; width: 22px; height: 22px; color: var(--blue); }
@@ -211,7 +217,7 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--blue); fon
 .line { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 10px; align-items: center; margin-top: 8px; } .line pre { padding: 9px 12px; }
 
 /* sign in */
-body.gate { display: grid; place-items: center; background: var(--deep) url(waves.svg?v=1.15.0) center / max(100%, 1500px) 560px no-repeat; }
+body.gate { display: grid; place-items: center; background: var(--deep) url(waves.svg?v=1.16.0) center / max(100%, 1500px) 560px no-repeat; }
 .gate main { padding: 20px; width: min(100%, 410px); } .login { display: grid; gap: 6px; background: var(--sheet); border-radius: 16px; padding: 32px 30px 24px; box-shadow: 0 18px 50px rgb(4 10 40 / .45); }
 .login .brand { display: grid; grid-template-columns: auto 1fr; gap: 0 14px; margin-bottom: 14px; color: var(--deep); } .login .brand .icon { grid-row: span 2; width: 60px; height: 60px; padding: 8px; border-radius: 12px; background: var(--deep); color: #fff; }
 .login .brand b { font-size: 27px; line-height: 1.2; align-self: end; } .login .brand span { color: var(--soft); }

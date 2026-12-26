@@ -495,6 +495,19 @@ SETUP_CODE = None      # set while there is no user. Shown only in the log
 ADMIN_ONLY = {"/live", "/admin", "/reports", "/report", "/folders", "/folders/add", "/folders/place", "/errorlog", "/whats-new"}
 PROJECT = "https://github.com/KingOfPathan/docweb"
 CHANGELOG = Path(__file__).parents[1] / "CHANGELOG.md"
+DOCS = Path(__file__).parents[1] / "docs"
+# what the page Guides offers: name in the address -> file under docs, title, text. Nothing else can be asked for
+GUIDES = {
+    "walkthrough": ("pdf/DocWeb Walkthrough.pdf", "Walkthrough", "A guided tour with pictures, from the first sign in to daily use."),
+    "technical": ("pdf/DocWeb Technical document.pdf", "Technical document",
+                  "How DocWeb works inside, its limits, security and all settings. For administrators."),
+    "how-it-works": ("images/20-how-it-works.png", "How DocWeb works", "From saving a document to finding it, in four steps."),
+    "collections": ("images/21-collections.png", "Collections", "Folders form collections, and collections decide who can read what."),
+    "new-file": ("images/22-from-file-to-search.png", "A new file", "What happens until you can search it."),
+    "app": ("images/19-app.png", "The parts of DocWeb", "What the web page and the worker read and write."),
+    "scan": ("images/23-cycle.png", "One file in a scan", "The checks before a text copy is written."),
+    "pdf-page": ("images/24-pdf-page.png", "A page of a PDF", "How DocWeb decides how to read it."),
+}
 
 
 def changelog_html():
@@ -699,7 +712,7 @@ class Handler(BaseHTTPRequestHandler):
             f"SELECT COUNT(*) FROM files WHERE collection IN ({','.join('?' * len(names))})"
             f" AND status IN ({','.join('?' * len(PROBLEMS))})", (*names, *PROBLEMS)).fetchone()[0] if names else 0
         links = [("/", "home", "Home"), ("/documents", "folder", "Browse"), ("/connections", "link", "Connections"),
-                 ("/problems", "alert", "Problems" + (f" <b>{bad:,}</b>" if bad else ""))]
+                 ("/problems", "alert", "Problems" + (f" <b>{bad:,}</b>" if bad else "")), ("/guides", "book", "Guides")]
         if s["role"] == "admin":
             links += [("/folders", "add", "Folders"), ("/admin", "gear", "System")]
         here = "/" + urllib.parse.urlparse(self.path).path.strip("/").split("/")[0]
@@ -773,7 +786,7 @@ class Handler(BaseHTTPRequestHandler):
                   "/original": self.original, "/search": self.search, "/problems": self.problems,
                   "/reports": self.reports, "/connections": self.connections, "/report": self.report, "/admin": self.admin,
                   "/folders": self.folders, "/folders/add": self.folder_add, "/folders/place": self.folder_place, "/suggest": self.suggest, "/errorlog": self.error_log,
-                  "/whats-new": self.whats_new}
+                  "/whats-new": self.whats_new, "/guides": self.guides, "/guide": self.guide}
         fn = routes.get(url.path)
         if not fn:
             return self.problem_page(s, "Page not found", "This address does not exist.", "/", 404)
@@ -1986,6 +1999,32 @@ class Handler(BaseHTTPRequestHandler):
 
     def whats_new(self, s, q):
         self.page(s, "What's new", changelog_html())
+
+    def guides(self, s, q):
+        documents, pictures = [], []
+        for key, (file, title, text) in GUIDES.items():
+            if not (DOCS / file).is_file():
+                continue
+            load = f"<a class='button' href='/guide?name={key}&amp;download=1' aria-label='Download {E(title)}'>Download</a>"
+            if file.endswith(".pdf"):
+                documents.append(f"<li><div><b>{E(title)}</b><span>{E(text)}</span></div><div class='actions'>"
+                                 f"<a class='button primary' href='/guide?name={key}' target='_blank' aria-label='Open {E(title)} in a new tab'>Open</a>{load}</div></li>")
+            else:
+                pictures.append(f"<li><a href='/guide?name={key}' target='_blank'><img src='/guide?name={key}' alt='{E(title)}. Opens in a new tab' loading='lazy'></a>"
+                                f"<div><b>{E(title)}</b><span>{E(text)}</span></div>{load}</li>")
+        body = (f"<h2>Documents</h2><ul class='guides'>{''.join(documents)}</ul>" if documents else "") + (
+            f"<h2>Diagrams</h2><ul class='guides pictures'>{''.join(pictures)}</ul>" if pictures else "")
+        self.page(s, "Guides", body or "<p class='empty'>The guides are missing in this installation.</p>",
+                  lead=f"<p>For DocWeb {VERSION}. They are part of DocWeb and need no internet.</p>")
+
+    def guide(self, s, q):
+        file = DOCS / GUIDES.get(q.get("name"), ("",))[0]
+        if not file.is_file():
+            raise NotPermitted()
+        disp = "attachment" if q.get("download") else "inline"
+        with open(file, "rb") as f:
+            self.send(f, ctype="application/pdf" if file.suffix == ".pdf" else "image/png",
+                      headers={"Content-Disposition": f"{disp}; filename=\"{file.name}\""})
 
     def error_log(self, s, q):
         """One ZIP with everything about errors. Made on the spot, one at a time."""

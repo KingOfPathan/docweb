@@ -2234,6 +2234,9 @@ class T26NothingPersonal(unittest.TestCase):
             return []
         if name.endswith(".gz"):                         # an old Office file: its letters have one or two bytes
             data = gzip.decompress(data).replace(b"\0", b"")
+        if name.endswith(".pdf"):                        # what people read, and the properties
+            shown = subprocess.run(["pdftotext", "-", "-"], input=data, capture_output=True, check=True).stdout
+            data = b"\n".join([shown, *re.findall(rb"/(?:Title|Author|Creator|Producer|Subject|Keywords|URI) ?\((.*?)\)", data)])
         text = data.decode("ascii", "replace") if name.endswith(".gz") else data.decode("utf-8")
         return [f"{what}: {m[0]}" for what, rx in self.TEXT for m in re.finditer(rx, text) if m[0] not in self.EXAMPLES]
 
@@ -2246,6 +2249,9 @@ class T26NothingPersonal(unittest.TestCase):
         at, dot = "@", "."
         for bad in (f"jo{at}firm.com", dot.join(("192", "168", "7", "9")), "C:" + "\\Users\\jo", "/ho" + "me/jo", "gh" + "p_" + "a" * 30):
             self.assertEqual(len(self.look("a.md", bad.encode())), 1, bad)
+            pdf = Path(self.enterContext(tempfile.TemporaryDirectory())) / "a.pdf"
+            make_pdf(pdf, [[bad.replace("\\", "/")]])
+            self.assertEqual(len(self.look("a.pdf", pdf.read_bytes())), 1, bad)
             self.assertEqual(len(self.look("a.doc.gz", gzip.compress(bad.encode("utf-16-le")))), 1, bad)
         self.assertTrue(self.look("a.png", b"12345678" + b"\0\0\0\1tEXtx0000"))
 
