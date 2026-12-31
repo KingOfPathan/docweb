@@ -1,0 +1,179 @@
+# DocWeb for TrueNAS 24.10 or newer. NOTHING TO EDIT: paste all of this into
+# Apps > Discover Apps > (three dots) > Install via YAML, type the name docweb
+# (small letters only, TrueNAS refuses DocWeb) and save.
+# Then press Open DocWeb on the app page. DocWeb asks for everything else itself.
+#
+# WARNING, what you allow with this file: DocWeb gets access to /mnt, so technically to EVERY POOL AND FOLDER ON THIS NAS,
+# whatever the share permissions say. It needs this so that you can choose folders by clicking and never edit this file.
+# It reads documents only in folders you choose, and writes only text copies and its own files. The part that writes has no network.
+# The data TrueNAS keeps for other apps in /mnt/.ix-apps is hidden from it, but app data in ordinary folders is not.
+# If that is too much, use install-limited.yaml from the same release. There you name the folders.
+#
+# Is port 8095 taken by another app? Then change the first 8095 under "ports" and the one under "x-portals".
+#
+# Updates: "stable" always means the newest version. TrueNAS then shows "Update available" for the app, and
+# its Update button loads it. To stay on one version, write its number instead, for example docweb:1.17.1.
+# All steps: docs/INSTALL.md
+
+x-image: &image ghcr.io/OWNER/docweb:stable
+
+x-settings: &settings
+  FTC_SETUP: /setup               # DocWeb asks for everything on its own setup page
+
+x-portals:                        # the button on the app page in TrueNAS
+  - name: Open DocWeb
+    scheme: https
+    host: 0.0.0.0                 # TrueNAS puts in the address you use for TrueNAS itself
+    port: 8095
+    path: /
+  - name: Project page
+    scheme: https
+    host: github.com
+    port: 443
+    path: /KingOfPathan/docweb
+x-notes: |                        # shown on the app page in TrueNAS. The long line is the logo itself.
+  ![DocWeb](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4OCIgaGVpZ2h0PSI4OCIgdmlld0JveD0iLTIuNTAwIC0yLjUwMCAyOSAyOSI+PHJlY3QgeD0iLTIuNTAwIiB5PSItMi41MDAiIHdpZHRoPSIyOSIgaGVpZ2h0PSIyOSIgcng9IjYiIGZpbGw9IiMxYTJmNzQiLz48ZyBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMS4xMDAiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+PHBhdGggc3Ryb2tlLXdpZHRoPSIuNyIgZD0iTTEyIDEyTDEyIDEuNE0xMiAxMkwxOS41IDQuNU0xMiAxMkwyMi42IDEyTTEyIDEyTDE5LjUgMTkuNU0xMiAxMkwxMiAyMi42TTEyIDEyTDQuNSAxOS41TTEyIDEyTDEuNCAxMk0xMiAxMkw0LjUgNC41TTEyIDNRMTMuOTcgNy4yNCAxOC4zNiA1LjY0TTE4LjM2IDUuNjRRMTYuNzYgMTAuMDMgMjEgMTJNMjEgMTJRMTYuNzYgMTMuOTcgMTguMzYgMTguMzZNMTguMzYgMTguMzZRMTMuOTcgMTYuNzYgMTIgMjFNMTIgMjFRMTAuMDMgMTYuNzYgNS42NCAxOC4zNk01LjY0IDE4LjM2UTcuMjQgMTMuOTcgMyAxMk0zIDEyUTcuMjQgMTAuMDMgNS42NCA1LjY0TTUuNjQgNS42NFExMC4wMyA3LjI0IDEyIDNNMTIgNlExMy4zMiA4LjgyIDE2LjI0IDcuNzZNMTYuMjQgNy43NlExNS4xOCAxMC42OCAxOCAxMk0xOCAxMlExNS4xOCAxMy4zMiAxNi4yNCAxNi4yNE0xNi4yNCAxNi4yNFExMy4zMiAxNS4xOCAxMiAxOE0xMiAxOFExMC42OCAxNS4xOCA3Ljc2IDE2LjI0TTcuNzYgMTYuMjRROC44MiAxMy4zMiA2IDEyTTYgMTJROC44MiAxMC42OCA3Ljc2IDcuNzZNNy43NiA3Ljc2UTEwLjY4IDguODIgMTIgNk0xMiA4LjlRMTIuNjggMTAuMzYgMTQuMTkgOS44MU0xNC4xOSA5LjgxUTEzLjY0IDExLjMyIDE1LjEgMTJNMTUuMSAxMlExMy42NCAxMi42OCAxNC4xOSAxNC4xOU0xNC4xOSAxNC4xOVExMi42OCAxMy42NCAxMiAxNS4xTTEyIDE1LjFRMTEuMzIgMTMuNjQgOS44MSAxNC4xOU05LjgxIDE0LjE5UTEwLjM2IDEyLjY4IDguOSAxMk04LjkgMTJRMTAuMzYgMTEuMzIgOS44MSA5LjgxTTkuODEgOS44MVExMS4zMiAxMC4zNiAxMiA4LjkiLz48ZyBmaWxsPSIjZmNkMzRkIiBzdHJva2U9Im5vbmUiPjxjaXJjbGUgY3g9IjE4LjM2IiBjeT0iNS42NCIgcj0iMS41Ii8+PGNpcmNsZSBjeD0iMTYuMjQiIGN5PSIxNi4yNCIgcj0iMS41Ii8+PGNpcmNsZSBjeD0iNiIgY3k9IjEyIiByPSIxLjUiLz48L2c+PC9nPjwvc3ZnPg==)
+
+  ## DocWeb
+
+  Search your documents and scans offline.
+
+  Press **Open DocWeb** on this page (office network only).
+
+  Check the NAS address before accepting the warning about DocWeb's own certificate. Find the latest setup code under **Workloads**, **docweb-web**, **View Logs**.
+
+  ### Access and risks
+
+  DocWeb gets access to `/mnt`, so technically to **every pool and folder on this NAS**, whatever the share permissions say. It needs this so that you can choose folders by clicking and never edit this file. It reads documents only in folders you choose, and writes only text copies and its own files. The part that writes has no network. The data TrueNAS keeps for other apps in `/mnt/.ix-apps` is hidden from it, app data in ordinary folders is not. If that is too much, use `install-limited.yaml` instead.
+
+  **Before you export or lock a pool** that DocWeb uses, stop DocWeb here.
+
+  Both parts run as root to work across folders without changing their permissions. They keep only the rights listed below.
+
+  ### Worker
+
+  The worker has no network. It can change files throughout the writable folders you give it. Keep backups.
+
+  - `DAC_OVERRIDE` lets it write copies beside originals even when folder permissions block writing.
+  - `DAC_READ_SEARCH` lets it open folders and read documents even when permissions block reading.
+  - `FOWNER` lets it rename and replace its copies in folders owned by others.
+
+  ### Web page
+
+  The web page serves HTTPS on every NAS address. Never forward the port on your router.
+  It can only read documents and the library. It can write to the `setup` volume.
+
+  - `DAC_READ_SEARCH` lets it read originals and copies even when permissions block reading.
+
+  ### Settings and copies
+
+  Choose **Settings and database** and **Text Library** during setup. The `setup` volume holds the settings location and live user database.
+  By default DocWeb saves a text copy beside each original and another in the library.
+
+  ### Version and updates
+
+  TrueNAS always shows 1.0.0 for YAML apps. Open **System** in DocWeb for the real version.
+  Back up first. Update only to a version on the project's **Releases** page.
+  In TrueNAS 25.10 click the app name in **Apps**. Leave its box unticked.
+  In **Application Info** open the three dots and choose **Update**. The window says "Only image(s) will be updated".
+
+  ### Uninstall
+
+  Wait one minute after changing a user so the worker can save a copy. Delete removes the `setup` volume.
+  Press **Stop**, wait for DocWeb to stop, then press **Delete**. Your documents, the text copies and the settings stay.
+
+  ### Help and bug reports
+
+  Open **Project page** for `docs/INSTALL.md` and **Issues**. Remove private details before reporting a bug. Report security problems privately under **Security**.
+
+x-hardening: &hardening
+  init: true          # a small init process reaps helper processes that a stopped tool left behind
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  worker:
+    <<: *hardening
+    pids_limit: 1024
+    image: *image
+    container_name: docweb-worker
+    restart: unless-stopped
+    network_mode: none            # the part that reads documents has no network at all
+    command: ["python3", "-m", "ftc", "worker"]
+    cap_add:
+      - DAC_OVERRIDE              # write beside copies into folders whose ACLs do not name root
+      - DAC_READ_SEARCH           # read sources through existing ACLs
+      - FOWNER                    # rename and replace its own copies in folders owned by other users
+    tmpfs:
+      - /tmp:size=1g,mode=1777    # OCR page images and tool temporary files
+      - /host/.ix-apps:size=4k,mode=0555,ro   # hides the data TrueNAS keeps for other apps
+    environment: *settings
+    healthcheck:
+      test: ["CMD", "python3", "-m", "ftc", "health"]
+      interval: 5m
+      timeout: 60s
+      retries: 3
+      start_period: 5m
+    volumes:
+      # Every pool. Which folders are read is chosen in DocWeb. rslave: pools and datasets that appear later are seen too
+      - type: bind
+        source: /mnt
+        target: /host
+        bind:
+          propagation: rslave
+      - setup:/setup
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 3G
+          pids: 1024              # the same as pids_limit, newer Docker Compose requires both to agree
+
+  web:
+    <<: *hardening
+    pids_limit: 256
+    image: *image
+    container_name: docweb-web
+    restart: unless-stopped
+    command: ["python3", "-m", "ftc.web"]
+    cap_add:
+      - DAC_READ_SEARCH           # read sources and copies through existing ACLs (read only)
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /host/.ix-apps:size=4k,mode=0555,ro
+    ports:
+      - "8095:8095"               # office network only: never forward this port on the router
+    environment:
+      <<: *settings
+      FTC_PORT: "8095"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8095), 5).close()"]
+      interval: 2m
+      timeout: 10s
+      retries: 3
+    volumes:
+      # The same, read only. This part can write only to /setup
+      - type: bind
+        source: /mnt
+        target: /host
+        read_only: true
+        bind:
+          propagation: rslave
+      - setup:/setup
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512M
+          pids: 256               # the same as pids_limit
+
+volumes:
+  setup:                          # where the settings folder is, the user list (with a copy in the settings folder) and the first certificate
